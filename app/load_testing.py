@@ -333,7 +333,7 @@ def build_scenario_comparison_df(
     )
 
     comparison_records = []
-    for _, row in merged_df.iterrows():
+    for row in merged_df.to_dict(orient="records"):
         for label, key, scale, unit in get_comparison_metric_definitions():
             pr_display_value = scale_metric_value(row.get(f"{key}_pr"), scale)
             develop_display_value = scale_metric_value(row.get(f"{key}_develop"), scale)
@@ -559,7 +559,7 @@ st.caption(
     f"· {latest_df.iloc[0]['runner']}"
 )
 
-for _, row in latest_df.iterrows():
+for row in latest_df.to_dict(orient="records"):
     scenario_history = df[df["scenario"] == row["scenario"]].tail(20)
     with st.container(border=True):
         st.markdown(f"**{row['scenario']}**")

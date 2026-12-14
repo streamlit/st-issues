@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
@@ -43,7 +44,7 @@ class _FakeResponse:
 
 def _patch_graphql_runtime(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setattr(gql, "get_graphql_headers", lambda: {"Accept": "application/json"})
-    monkeypatch.setattr(gql.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(gql, "time", SimpleNamespace(sleep=lambda _seconds: None, time=gql.time.time))
 
 
 def test_run_graphql_query_retries_502_then_succeeds(monkeypatch: MonkeyPatch) -> None:

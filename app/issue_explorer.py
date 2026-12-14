@@ -264,7 +264,7 @@ In case the app embedded below is not running, you can deploy it yourself [here]
             )
         elif source_code is not None:
             # Run the issue script
-            exec(source_code)  # ruff:ignore[exec-builtin]
+            exec(source_code)  # ruff:ignore[exec]
     elif source_code is not None:
         # Run the reproduction app loaded from the agent wiki.
-        exec(source_code)  # ruff:ignore[exec-builtin]
+        exec(source_code)  # ruff:ignore[exec]

@@ -213,10 +213,10 @@ feature_labels = open_issues_df[
 ]
 label_reactions: list[dict[str, object]] = []
 
-for _, issue in feature_labels.iterrows():
+for labels, total_reactions in zip(feature_labels["labels"], feature_labels["total_reactions"], strict=True):
     label_reactions.extend(
-        {"label": label["name"], "reactions": issue["total_reactions"]}
-        for label in issue["labels"]
+        {"label": label["name"], "reactions": total_reactions}
+        for label in labels
         if label["name"].startswith("feature:")
     )
 

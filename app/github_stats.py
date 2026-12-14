@@ -1231,11 +1231,13 @@ elif selected_metrics == "Team Productivity Metrics":
             # Build JSON for active contributors by month
             if not active_authors_monthly.empty:
                 active_contributors_json: dict[str, list[str]] = {}
-                for _, row_data in active_authors_monthly.iterrows():
-                    month_key = row_data["merge_month"].strftime("%Y-%m")
-                    if month_key not in active_contributors_json:
-                        active_contributors_json[month_key] = []
-                    active_contributors_json[month_key].append(row_data["author"])
+                for merge_month, author in zip(
+                    active_authors_monthly["merge_month"],
+                    active_authors_monthly["author"],
+                    strict=True,
+                ):
+                    month_key = merge_month.strftime("%Y-%m")
+                    active_contributors_json.setdefault(month_key, []).append(author)
 
                 # Sort by month (descending) and sort contributors within each month
                 active_contributors_json = dict(sorted(active_contributors_json.items(), reverse=True))

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import datetime
+import datetime as dt
 from collections.abc import Sequence
 from typing import Any
 
@@ -103,9 +103,7 @@ def run_distribution_chart(
     return option
 
 
-def make_gantt_entry(
-    now: datetime.datetime, measurement: dict[str, Any], task_name: str, location: str
-) -> dict[str, Any]:
+def make_gantt_entry(now: dt.datetime, measurement: dict[str, Any], task_name: str, location: str) -> dict[str, Any]:
     """Create a Gantt chart entry.
 
     Args:
@@ -117,8 +115,8 @@ def make_gantt_entry(
     Returns:
         A dictionary representing a Gantt chart entry.
     """
-    start_time = now + datetime.timedelta(milliseconds=measurement["startTime"])
-    finish_time = now + datetime.timedelta(milliseconds=measurement["startTime"] + measurement["duration"])
+    start_time = now + dt.timedelta(milliseconds=measurement["startTime"])
+    finish_time = now + dt.timedelta(milliseconds=measurement["startTime"] + measurement["duration"])
 
     return {
         "Task": task_name,

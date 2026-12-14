@@ -47,8 +47,8 @@ default-groups = ["dev"]
 [dependency-groups]
 dev = [
   "pytest>=9.0.2",
-  "ruff==0.16.8",
-  "ty==0.0.82",
+  "ruff==0.17.7",
+  "ty==1.4.0",
   "mypy==2.4.1",
   "watchdog",
   "pandas-stubs",
@@ -83,7 +83,7 @@ ignore = [
   # Ignored rules (sorted alphabetically):
   "any-type",  # Allow Any type in annotations.
   "missing-trailing-comma",  # Trailing comma missing. Not recommended with formatter.
-  "prohibited-trailing-comma",  # Trailing comma prohibited. Not recommended with formatter.
+  "unnecessary-trailing-comma",  # Trailing comma prohibited. Not recommended with formatter.
   "undocumented-public-module",    # Missing docstring in public module.
   "undocumented-public-class",    # Missing docstring in public class.
   "undocumented-public-function",    # Missing docstring in public function.
@@ -92,20 +92,20 @@ ignore = [
   "line-too-long",    # Line too long. Ignored for user-facing strings and help text.
   "commented-out-code",  # Commented out code.
   "line-contains-todo",  # Disallow TODO comments.
-  "math-constant", # Math constants should use math module.
+  "hardcoded-math-constant", # Math constants should use math module.
   "import-outside-top-level", # Imports not at top-level.
   "import-private-name", # Import of private name.
   "too-many-public-methods", # Too many public methods.
   "too-many-return-statements", # Too many return statements.
   "too-many-branches", # Too many branches.
-  "too-many-arguments", # Too many arguments.
+  "too-many-parameters", # Too many arguments.
   "too-many-locals", # Too many local variables.
   "too-many-statements", # Too many statements.
   "too-many-boolean-expressions", # Too many boolean expressions.
-  "too-many-positional-arguments", # Too many positional arguments.
+  "too-many-positional-parameters", # Too many positional arguments.
   "too-many-nested-blocks", # Too many nested blocks.
   "magic-value-comparison", # Magic value used in comparison.
-  "no-self-use", # Method could be function (no self usage).
+  "unused-self", # Method could be function (no self usage).
   "too-many-statements-in-try-clause", # Too many statements in try clause.
   "unnecessary-assign",  # Unnecessary assignment before return.
   "used-dummy-variable",  # Dummy variable accessed.

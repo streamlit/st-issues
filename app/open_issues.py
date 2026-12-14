@@ -353,10 +353,10 @@ else:
             }
 
             # Count issues by category
-            for _, row in df.iterrows():
+            for labels in df["labels"]:
                 issue_counted = dict.fromkeys(categories.keys(), False)
 
-                for label in row["labels"]:
+                for label in labels:
                     if ":" in label:
                         category, value = label.split(":", 1)
                         if category in categories:

@@ -1,4 +1,4 @@
-import datetime
+import datetime as dt
 import json
 from typing import Any
 
@@ -49,17 +49,15 @@ def render_metrics_explorer() -> None:
 
     @st.cache_data(ttl=60 * 60 * 12, refresh_mode="background")
     def get_gantt_data(the_data: dict) -> dict:
-        timestamp_parsed = datetime.datetime.strptime(json_file.name.split("_")[0], "%Y%m%d%H%M%S")
+        timestamp_parsed = dt.datetime.strptime(json_file.name.split("_")[0], "%Y%m%d%H%M%S")
 
         # Extract relevant data for the Gantt chart
         gantt_data = []
 
         for phase in the_data["capturedTraces"]["profiles"]:
             for entry in the_data["capturedTraces"]["profiles"][phase]["entries"]:
-                start_time = timestamp_parsed + datetime.timedelta(milliseconds=entry["startTime"])
-                finish_time = timestamp_parsed + datetime.timedelta(
-                    milliseconds=entry["startTime"] + entry["actualDuration"]
-                )
+                start_time = timestamp_parsed + dt.timedelta(milliseconds=entry["startTime"])
+                finish_time = timestamp_parsed + dt.timedelta(milliseconds=entry["startTime"] + entry["actualDuration"])
                 gantt_data.append(
                     {
                         "Task": entry["phase"],
@@ -94,7 +92,7 @@ def render_metrics_explorer() -> None:
     chart = (
         alt.Chart(gantt_df, title="Performance metrics")
         .mark_bar()
-        .encode(  # ty: ignore[unresolved-attribute]
+        .encode(  # ty: ignore[missing-attribute]
             x=alt.X("Start:T", title="Time", scale=alt.Scale(nice=False)),
             x2="Finish:T",
             y=alt.Y("Task:N", title="Measurement"),
