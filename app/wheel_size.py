@@ -13,7 +13,7 @@ st.set_page_config(page_title="Wheel size", page_icon=":material/package_2:")
 
 title_row = st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center")
 with title_row:
-    st.title(":material/package_2: Wheel size")
+    st.title("Wheel size", icon=":material/package_2:")
     if st.button(":material/refresh: Refresh Data", type="tertiary"):
         fetch_workflow_runs.clear()
 st.caption("This page visualizes the size of wheel files created in the PR preview workflow.")
@@ -134,6 +134,7 @@ st.dataframe(
         "commit_url": st.column_config.LinkColumn("Commit", display_text="View Commit"),
     },
     hide_index=True,
+    alt="Historical Streamlit wheel file sizes per PR preview build",
 )
 
 # Add a section to show size changes
@@ -215,4 +216,5 @@ if len(df) > 1:
                     "commit_url": st.column_config.LinkColumn("Commit", display_text="View Commit"),
                 },
                 hide_index=True,
+                alt="Commits with wheel file size changes greater than 0.5 percent",
             )

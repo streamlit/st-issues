@@ -17,7 +17,7 @@ SMOKESHOW_UPLOAD_TIMEOUT = 400  # seconds
 SMOKESHOW_MAX_CONCURRENT_UPLOADS = 20
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(max_entries=32, show_spinner=False)
 def extract_and_upload_coverage_report(artifact_content: bytes) -> str | None:
     """Extract coverage HTML report from artifact and upload to smokeshow."""
     # Create a temporary directory to extract files

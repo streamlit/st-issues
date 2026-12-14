@@ -11,7 +11,7 @@ st.set_page_config(page_title="Bug prioritization", page_icon=":material/bug_rep
 
 title_row = st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center")
 with title_row:
-    st.title(":material/bug_report: Bug prioritization")
+    st.title("Bug prioritization", icon=":material/bug_report:")
     if st.button(":material/refresh: Refresh Data", type="tertiary"):
         get_all_github_issues.clear()
         fetch_issue_view_counts.clear()
@@ -245,6 +245,7 @@ if not filtered_df.empty:
         column_config=column_config,  # type: ignore[call-overload]
         hide_index=True,
         width="stretch",
+        alt="Open Streamlit bug reports ranked for prioritization",
     )
 else:
     st.info("No issues match the current filters.")

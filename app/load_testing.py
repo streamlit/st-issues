@@ -30,7 +30,7 @@ pr_number = (pr_number_param[0] if pr_number_param else None) if isinstance(pr_n
 
 title_row = st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center")
 with title_row:
-    st.title(":material/bolt: Load testing")
+    st.title("Load testing", icon=":material/bolt:")
     if st.button(":material/refresh: Refresh Data", type="tertiary"):
         fetch_workflow_runs.clear()
 
@@ -98,7 +98,7 @@ def _parse_load_test_payload(content: bytes) -> dict[str, Any] | None:
     return None
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(max_entries=250, show_spinner=False)
 def _download_artifact_raw(artifact_url: str) -> bytes | None:
     """Download an artifact, handling both redirect-based and direct responses."""
     try:
@@ -115,7 +115,7 @@ def _download_artifact_raw(artifact_url: str) -> bytes | None:
     return None
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(max_entries=250, show_spinner=False)
 def get_load_test_results(run_id: int) -> dict[str, Any] | None:
     """Download and parse load-test-results.json from a workflow run."""
     artifacts = fetch_artifacts(run_id)
@@ -452,6 +452,7 @@ def display_load_test_comparison(pr_data: dict[str, Any], develop_data: dict[str
             "Delta %": st.column_config.NumberColumn("Delta %", format="%.1f%%"),
             "Impact": st.column_config.TextColumn("Impact"),
         },
+        alt="Load test scenario metrics comparing the pull request against develop",
     )
 
 
@@ -563,49 +564,55 @@ for row in latest_df.to_dict(orient="records"):
     scenario_history = df[df["scenario"] == row["scenario"]].tail(20)
     with st.container(border=True):
         st.markdown(f"**{row['scenario']}**")
-        cols = st.columns(6)
-        cols[0].metric(
-            "Initial load (p50)",
-            f"{row['initial_load_p50_ms'] / 1000:.1f}s",
-            border=True,
-            chart_data=scenario_history["initial_load_p50_ms"] / 1000,
-            chart_type="line",
-        )
-        cols[1].metric(
-            "Initial load (p95)",
-            f"{row['initial_load_p95_ms'] / 1000:.1f}s",
-            border=True,
-            chart_data=scenario_history["initial_load_p95_ms"] / 1000,
-            chart_type="line",
-        )
-        cols[2].metric(
-            "Rerun (p50)",
-            f"{row['rerun_p50_ms']:.0f} ms",
-            border=True,
-            chart_data=scenario_history["rerun_p50_ms"],
-            chart_type="line",
-        )
-        cols[3].metric(
-            "Rerun (p95)",
-            f"{row['rerun_p95_ms']:.0f} ms",
-            border=True,
-            chart_data=scenario_history["rerun_p95_ms"],
-            chart_type="line",
-        )
-        cols[4].metric(
-            "Memory peak",
-            f"{row['memory_peak_mb']:.0f} MB",
-            border=True,
-            chart_data=scenario_history["memory_peak_mb"],
-            chart_type="line",
-        )
-        cols[5].metric(
-            "Failed sessions",
-            int(row["sessions_failed"]),
-            border=True,
-            chart_data=scenario_history["sessions_failed"],
-            chart_type="bar",
-        )
+        with st.grid(6, min_column_width=150):
+            st.metric(
+                "Initial load (p50)",
+                f"{row['initial_load_p50_ms'] / 1000:.1f}s",
+                border=True,
+                height="stretch",
+                chart_data=scenario_history["initial_load_p50_ms"] / 1000,
+                chart_type="line",
+            )
+            st.metric(
+                "Initial load (p95)",
+                f"{row['initial_load_p95_ms'] / 1000:.1f}s",
+                border=True,
+                height="stretch",
+                chart_data=scenario_history["initial_load_p95_ms"] / 1000,
+                chart_type="line",
+            )
+            st.metric(
+                "Rerun (p50)",
+                f"{row['rerun_p50_ms']:.0f} ms",
+                border=True,
+                height="stretch",
+                chart_data=scenario_history["rerun_p50_ms"],
+                chart_type="line",
+            )
+            st.metric(
+                "Rerun (p95)",
+                f"{row['rerun_p95_ms']:.0f} ms",
+                border=True,
+                height="stretch",
+                chart_data=scenario_history["rerun_p95_ms"],
+                chart_type="line",
+            )
+            st.metric(
+                "Memory peak",
+                f"{row['memory_peak_mb']:.0f} MB",
+                border=True,
+                height="stretch",
+                chart_data=scenario_history["memory_peak_mb"],
+                chart_type="line",
+            )
+            st.metric(
+                "Failed sessions",
+                int(row["sessions_failed"]),
+                border=True,
+                height="stretch",
+                chart_data=scenario_history["sessions_failed"],
+                chart_type="bar",
+            )
 
 
 # ── Scenario filter ─────────────────────────────────────────────────────────
@@ -762,40 +769,55 @@ for run_id, results in raw_results.items():
 if run_summary_records:
     history_df = pd.DataFrame(run_summary_records).sort_values("created_at", ascending=False)
 
-    df_selection = st.dataframe(
-        history_df,
-        width="stretch",
-        column_config={
-            "created_at": st.column_config.DatetimeColumn("Date", format="distance"),
-            "commit_sha": st.column_config.TextColumn("Commit"),
-            "scenarios": st.column_config.NumberColumn("Scenarios"),
-            "concurrent_users": st.column_config.NumberColumn("Users"),
-            "avg_initial_load_p50_s": st.column_config.NumberColumn("Avg initial load p50 (s)", format="%.2f"),
-            "avg_rerun_p50_ms": st.column_config.NumberColumn("Avg rerun p50 (ms)", format="%.1f"),
-            "max_memory_peak_mb": st.column_config.NumberColumn("Max memory peak (MB)", format="%.0f"),
-            "total_failed_sessions": st.column_config.NumberColumn("Failed sessions"),
-            "run_url": st.column_config.LinkColumn("Workflow Run", display_text="View Run"),
-            "commit_url": st.column_config.LinkColumn(
-                "Commit",
-                display_text="https://github.com/streamlit/streamlit/commit/([a-f0-9]{7}).*",
-            ),
-        },
-        hide_index=True,
-        column_order=[
-            "created_at",
-            "scenarios",
-            "concurrent_users",
-            "avg_initial_load_p50_s",
-            "avg_rerun_p50_ms",
-            "max_memory_peak_mb",
-            "total_failed_sessions",
-            "commit_url",
-            "run_url",
-        ],
-        on_select="rerun",
-        selection_mode="single-row",
-        key="run_history_df",
-    )
+    @st.fragment
+    def render_run_history_section(runs_df: pd.DataFrame) -> None:
+        df_selection = st.dataframe(
+            runs_df,
+            width="stretch",
+            column_config={
+                "created_at": st.column_config.DatetimeColumn("Date", format="distance"),
+                "commit_sha": st.column_config.TextColumn("Commit"),
+                "scenarios": st.column_config.NumberColumn("Scenarios"),
+                "concurrent_users": st.column_config.NumberColumn("Users"),
+                "avg_initial_load_p50_s": st.column_config.NumberColumn("Avg initial load p50 (s)", format="%.2f"),
+                "avg_rerun_p50_ms": st.column_config.NumberColumn("Avg rerun p50 (ms)", format="%.1f"),
+                "max_memory_peak_mb": st.column_config.NumberColumn("Max memory peak (MB)", format="%.0f"),
+                "total_failed_sessions": st.column_config.NumberColumn("Failed sessions"),
+                "run_url": st.column_config.LinkColumn("Workflow Run", display_text="View Run"),
+                "commit_url": st.column_config.LinkColumn(
+                    "Commit",
+                    display_text="https://github.com/streamlit/streamlit/commit/([a-f0-9]{7}).*",
+                ),
+            },
+            hide_index=True,
+            column_order=[
+                "created_at",
+                "scenarios",
+                "concurrent_users",
+                "avg_initial_load_p50_s",
+                "avg_rerun_p50_ms",
+                "max_memory_peak_mb",
+                "total_failed_sessions",
+                "commit_url",
+                "run_url",
+            ],
+            on_select="rerun",
+            selection_mode="single-row",
+            key="run_history_df",
+            alt="Historical load test workflow runs with latency, memory, and failure summaries",
+        )
+
+        if df_selection["selection"]["rows"]:
+            selected_idx = df_selection["selection"]["rows"][0]
+            selected_row = runs_df.iloc[selected_idx]
+            selected_run_id = selected_row["run_id"]
+
+            if selected_run_id in raw_results:
+                display_run_details(raw_results[selected_run_id])
+            else:
+                st.warning("Results data not available for this run.")
+        else:
+            st.info("Select a row from the table above to view detailed results for that run.")
 
     # ── Detail view for a selected run ──────────────────────────────────────
 
@@ -888,6 +910,7 @@ if run_summary_records:
                     },
                     hide_index=True,
                     width="stretch",
+                    alt=f"Initial load and rerun timing percentiles for {scenario.get('name', 'scenario')}",
                 )
 
             with tab_server:
@@ -931,14 +954,4 @@ if run_summary_records:
                 for err in errors:
                     st.code(str(err))
 
-    if df_selection["selection"]["rows"]:
-        selected_idx = df_selection["selection"]["rows"][0]
-        selected_row = history_df.iloc[selected_idx]
-        selected_run_id = selected_row["run_id"]
-
-        if selected_run_id in raw_results:
-            display_run_details(raw_results[selected_run_id])
-        else:
-            st.warning("Results data not available for this run.")
-    else:
-        st.info("Select a row from the table above to view detailed results for that run.")
+    render_run_history_section(history_df)

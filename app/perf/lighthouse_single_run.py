@@ -39,7 +39,7 @@ if not st.session_state.run_id:
     st.stop()
 
 
-@st.cache_data(ttl=60 * 60 * 12, refresh_mode="background")
+@st.cache_data(ttl=60 * 60 * 12, show_spinner="Fetching Lighthouse run results...", refresh_mode="background")
 def get_and_extract_performance_for_run(run_id: str | int) -> dict:
     artifacts = {"artifacts": fetch_artifacts(int(run_id))}
 
@@ -94,4 +94,4 @@ st.echarts_chart(
 
 
 with st.expander("Raw Data"):
-    st.dataframe(df)
+    st.dataframe(df, alt="Raw Lighthouse scores for the selected workflow run")

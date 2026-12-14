@@ -135,4 +135,8 @@ if issues_df is not None and not issues_df.empty:
 
     with st.expander("Preview (first 20 issues without body)"):
         preview_columns = [col for col in issues_df.columns if col != "body"]
-        st.dataframe(issues_df.loc[:, preview_columns].head(20), width="stretch")
+        st.dataframe(
+            issues_df.loc[:, preview_columns].head(20),
+            width="stretch",
+            alt="Preview of the first 20 loaded GitHub issues without body text",
+        )

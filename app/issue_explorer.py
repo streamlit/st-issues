@@ -4,7 +4,6 @@ import re
 from typing import TypedDict
 
 import streamlit as st
-import streamlit.components.v1 as components
 
 from app.utils.agent_wiki import (
     WikiIssueRepro,
@@ -15,7 +14,7 @@ from app.utils.agent_wiki import (
 from app.utils.github_utils import get_issue_data
 
 st.set_page_config(page_title="Issue explorer", page_icon=":material/construction:")
-st.title(":material/construction: Issue explorer")
+st.title("Issue explorer", icon=":material/construction:")
 
 st.caption(
     f"""
@@ -39,17 +38,6 @@ class IssueCase(TypedDict):
     issue_number: int | None
     local_path: pathlib.Path | None
     wiki_repro: WikiIssueRepro | None
-
-
-def initial_query_params() -> dict:
-    """Sync url params to session state on first load.
-
-    When page is first loaded, or if current params are empty, sync url params to
-    session state. Afterwards, just return local copy.
-    """
-    if "initial_query_params_issue" not in st.session_state or not st.session_state["initial_query_params_issue"]:
-        st.session_state["initial_query_params_issue"] = st.query_params.to_dict()
-    return st.session_state["initial_query_params_issue"]
 
 
 def issue_folder_to_number(folder_name: str) -> int | None:
@@ -122,23 +110,16 @@ def format_case(case_name: str) -> str:
 case_names = sorted(cases.keys(), key=issue_sort_key, reverse=True)
 case_names = ["", *case_names]
 
-default_index = 0
-query_params = initial_query_params()
-if query_params.get("issue"):
-    query_param_issue = str(query_params["issue"])
-    if query_param_issue in case_names:
-        default_index = case_names.index(query_param_issue)
-
 selected_issue = st.selectbox(
-    "Select Issue",
+    "Select issue",
     options=case_names,
-    index=default_index,
+    index=0,
+    key="issue",
+    bind="query-params",
     format_func=format_case,
 )
 
 print("Selected issue:", selected_issue, flush=True)
-
-st.query_params["issue"] = selected_issue
 
 
 def get_case_source_code(case: IssueCase) -> tuple[str | None, str | None]:
@@ -257,10 +238,11 @@ In case the app embedded below is not running, you can deploy it yourself [here]
             st.caption(
                 f"[Open in a new tab](https://share.streamlit.io/streamlit/st-issues/main/{DEFAULT_ISSUES_FOLDER}/{selected_issue}/{DEFAULT_SCRIPT_NAME})"
             )
-            # embed streamlit docs in a streamlit app
-            components.iframe(
+            # Embed the separately deployed reproduction app in an iframe.
+            st.iframe(
                 f"https://share.streamlit.io/streamlit/st-issues/main/{DEFAULT_ISSUES_FOLDER}/{selected_issue}/{DEFAULT_SCRIPT_NAME}?embed=true",
                 height=650,
+                alt=f"Embedded Streamlit reproduction app for {selected_issue}",
             )
         elif source_code is not None:
             # Run the issue script

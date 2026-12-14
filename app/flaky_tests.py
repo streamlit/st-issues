@@ -20,7 +20,7 @@ st.set_page_config(page_title="Flaky tests", page_icon=":material/flaky:")
 
 title_row = st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center")
 with title_row:
-    st.title(":material/flaky: Flaky tests")
+    st.title("Flaky tests", icon=":material/flaky:")
     if st.button(":material/refresh: Refresh Data", type="tertiary"):
         fetch_workflow_runs.clear()
 
@@ -179,6 +179,7 @@ st.dataframe(
             help="The approximate probability that this test causes a workflow failure.",
         ),
     },
+    alt="Flaky Playwright E2E tests ranked by rerun count and failure probability",
 )
 
 st.divider()

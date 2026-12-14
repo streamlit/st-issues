@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import streamlit as st
 
 from app.utils.agent_wiki import (
@@ -65,7 +67,13 @@ def _render_image_asset(document: WikiDocument) -> None:
     if local_path is None:
         st.warning("The selected asset could not be loaded.")
         return
-    st.image(local_path, caption=document["path"], width="stretch")
+    asset_label = Path(document["path"]).stem.replace("-", " ").replace("_", " ")
+    st.image(
+        local_path,
+        caption=document["path"],
+        alt=f"Agent wiki image for {asset_label}",
+        width="stretch",
+    )
 
 
 def _render_code_asset(document: WikiDocument, language: str) -> None:
@@ -86,7 +94,7 @@ def _render_other_asset() -> None:
 
 title_row = st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center")
 with title_row:
-    st.title(":material/menu_book: Agent wiki explorer")
+    st.title("Agent wiki explorer", icon=":material/menu_book:")
     if st.button(":material/refresh: Refresh data", type="tertiary"):
         get_synced_wiki_repo_path.clear()
         fetch_wiki_documents.clear()

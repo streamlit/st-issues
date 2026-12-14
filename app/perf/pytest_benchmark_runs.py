@@ -26,7 +26,7 @@ st.set_page_config(page_title=TITLE, layout="wide")
 
 title_row = st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center")
 with title_row:
-    st.title(":material/science: Pytest performance")
+    st.title("Pytest performance", icon=":material/science:")
 
 tab = segmented_tabs(
     options=["Runs", "Interpret metrics", "Write a test"],
@@ -52,12 +52,12 @@ reset_selection_on_page_change("perf_pytest_runs")
 render_selected_commit_sidebar()
 
 
-@st.cache_data(ttl=60 * 60 * 12, refresh_mode="background")
+@st.cache_data(ttl=60 * 60 * 12, show_spinner="Fetching recent commits...", refresh_mode="background")
 def get_commits(branch_name: str, limit: int = 50) -> list[str]:
     return get_commit_hashes_for_branch_name(branch_name, limit=limit)
 
 
-@st.cache_data(ttl=60 * 60 * 12, refresh_mode="background")
+@st.cache_data(ttl=60 * 60 * 12, show_spinner="Fetching pytest benchmark results...", refresh_mode="background")
 def get_pytest_results(commit_hash: str) -> tuple:
     return get_artifact_results(commit_hash, "pytest")
 
@@ -184,6 +184,7 @@ with st.expander("Debug Info"):
             )
         },
         hide_index=False,
+        alt="Recent develop branch commit links included in pytest benchmarks",
     )
     st.write("Test Names:")
-    st.dataframe(list(all_tests))
+    st.dataframe(list(all_tests), alt="List of pytest benchmark names")

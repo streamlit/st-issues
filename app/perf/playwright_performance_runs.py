@@ -32,7 +32,7 @@ st.set_page_config(page_title=TITLE, layout="wide")
 
 title_row = st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center")
 with title_row:
-    st.title(":material/theater_comedy: Playwright performance")
+    st.title("Playwright performance", icon=":material/theater_comedy:")
 
 tab = segmented_tabs(
     options=["Runs", "Interpret metrics", "Write a test", "Explorer"],
@@ -60,34 +60,22 @@ reset_selection_on_page_change("perf_playwright_runs")
 render_selected_commit_sidebar()
 
 
-@st.cache_data(ttl=60 * 60 * 12, refresh_mode="background")
+@st.cache_data(ttl=60 * 60 * 12, show_spinner="Fetching recent commits...", refresh_mode="background")
 def get_commits(branch_name: str, until_date: str | None = None, limit: int = 50) -> list[str]:
     return get_commit_hashes_for_branch_name(branch_name, limit=limit, until_date=until_date)
 
 
-@st.cache_data(ttl=60 * 60 * 12, refresh_mode="background")
+@st.cache_data(ttl=60 * 60 * 12, show_spinner="Fetching Playwright performance results...", refresh_mode="background")
 def get_everything_by_hash(commit_hash: str, load_all_metrics: bool) -> tuple:
     return get_artifact_results(commit_hash, "playwright", load_all_metrics=load_all_metrics)
 
 
-selected_test_param = st.query_params.get("test")
-show_mean_line = st.query_params.get("show_mean_line", "True").lower() == "true"
-show_boxplot = st.query_params.get("show_boxplot", "True").lower() == "true"
 load_all_metrics = st.query_params.get("load_all_metrics", "False").lower() == "true"
-y_domain_includes_zero = st.query_params.get("y_domain_includes_zero", "True").lower() == "true"
 
 
-def on_query_param_change() -> None:
-    if "selected_test" in st.session_state:
-        st.query_params.test = str(st.session_state.selected_test)
-    if "show_mean_line" in st.session_state:
-        st.query_params.show_mean_line = str(st.session_state.show_mean_line).lower()
-    if "show_boxplot" in st.session_state:
-        st.query_params.show_boxplot = str(st.session_state.show_boxplot).lower()
+def on_load_all_metrics_change() -> None:
     if "load_all_metrics" in st.session_state:
         st.query_params.load_all_metrics = str(st.session_state.load_all_metrics).lower()
-    if "y_domain_includes_zero" in st.session_state:
-        st.query_params.y_domain_includes_zero = str(st.session_state.y_domain_includes_zero).lower()
 
 
 with st.container(width="content"):
@@ -148,49 +136,42 @@ for commit_hash, run_res in zip(commit_hashes_tuple, run_results_tuple, strict=F
 
 # Now set up the UI with the collected test names
 sorted_all_tests = sorted(all_tests)
-selected_test = (
-    selected_test_param
-    if selected_test_param in sorted_all_tests
-    else (sorted_all_tests[0] if sorted_all_tests else "")
-)
 
 with st.container(width="content"):
-    selected_test = st.selectbox(
-        "Select a test:",
-        sorted_all_tests,
-        index=(
-            sorted_all_tests.index(selected_test)
-            if selected_test is not None and selected_test in sorted_all_tests
-            else 0
-        ),
-        on_change=on_query_param_change,
-        key="selected_test",
+    selected_test = (
+        st.selectbox(
+            "Select a test",
+            sorted_all_tests,
+            key="test",
+            bind="query-params",
+        )
+        or ""
     )
-    show_mean_line = st.checkbox(
-        "Show Mean Line",
+    show_mean_line = st.toggle(
+        "Show mean line",
         key="show_mean_line",
-        value=show_mean_line,
-        on_change=on_query_param_change,
+        value=True,
+        bind="query-params",
     )
-    show_boxplot = st.checkbox(
-        "Show Boxplot",
+    show_boxplot = st.toggle(
+        "Show boxplot",
         key="show_boxplot",
-        value=show_boxplot,
-        on_change=on_query_param_change,
+        value=True,
+        bind="query-params",
     )
-    y_domain_includes_zero = st.checkbox(
+    y_domain_includes_zero = st.toggle(
         "Y-axis includes zero",
         key="y_domain_includes_zero",
-        value=y_domain_includes_zero,
+        value=True,
         help="Force the Y-axis to include zero",
-        on_change=on_query_param_change,
+        bind="query-params",
     )
-    load_all_metrics = st.checkbox(
+    load_all_metrics = st.toggle(
         "Show all metrics",
         key="load_all_metrics",
         value=load_all_metrics,
         help="Shows all available metrics data. Many of these metrics might not be reliable or useful.",
-        on_change=on_query_param_change,
+        on_change=on_load_all_metrics_change,
     )
 
 
@@ -307,7 +288,8 @@ with st.expander("Debug Info"):
             )
         },
         hide_index=False,
+        alt="Recent develop branch commit links included in Playwright performance runs",
     )
 
     st.write("Test Names:")
-    st.dataframe(list(all_metric_names))
+    st.dataframe(list(all_metric_names), alt="List of Playwright performance metric names")

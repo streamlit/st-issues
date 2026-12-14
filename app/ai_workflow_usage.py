@@ -150,7 +150,7 @@ def _as_str_list(value: object) -> list[str]:
 
 title_row = st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center")
 with title_row:
-    st.title(":material/smart_toy: AI workflow usage")
+    st.title("AI workflow usage", icon=":material/smart_toy:")
     actions = st.container(horizontal=True, vertical_alignment="center", width="content")
     with actions:
         filters_slot = st.container(width="content")
@@ -451,192 +451,199 @@ else:
     duration_by_workflow["avg_minutes"] = duration_by_workflow["avg_seconds"] / 60
     duration_by_workflow["median_minutes"] = duration_by_workflow["median_seconds"] / 60
 
-chart_tab_workflow, chart_tab_outcome, chart_tab_rate, chart_tab_duration = st.tabs(
-    ["By workflow", "By outcome", "Success rate", "Duration"]
-)
 
-selected_period_start: datetime | None = None
+@st.fragment
+def render_charts_and_recent_runs() -> None:
+    chart_tab_workflow, chart_tab_outcome, chart_tab_rate, chart_tab_duration = st.tabs(
+        ["By workflow", "By outcome", "Success rate", "Duration"]
+    )
 
-with chart_tab_workflow:
-    workflow_option = ec.cartesian_chart(
-        workflow_counts,
-        x="period",
-        y="runs",
-        color="workflow",
-        kind="bar",
-        stack=True,
-        y_title="Runs",
-        select="single",
-        color_order=list(WORKFLOW_LABELS),
-        legend=True,
-    )
-    workflow_selection = st.echarts_chart(
-        _with_series_colors(workflow_option, WORKFLOW_COLORS),
-        on_select="rerun",
-        key="ai_runs_by_workflow",
-        alt=f"AI workflow runs per {grouping.lower()}, stacked by workflow",
-    )
-    st.caption(":material/web_traffic: Click a bar to inspect the runs in that period.")
-    selected_period_start = _selected_period(workflow_selection, workflow_option)
+    selected_period_start: datetime | None = None
 
-with chart_tab_outcome:
-    outcome_option = ec.cartesian_chart(
-        outcome_counts,
-        x="period",
-        y="runs",
-        color="outcome",
-        kind="bar",
-        stack=True,
-        y_title="Runs",
-        select="single",
-        color_order=list(OUTCOME_OPTIONS),
-        legend=True,
-    )
-    outcome_selection = st.echarts_chart(
-        _with_series_colors(outcome_option, OUTCOME_COLORS),
-        on_select="rerun",
-        key="ai_runs_by_outcome",
-        alt=f"AI workflow runs per {grouping.lower()}, stacked by outcome",
-    )
-    st.caption(":material/web_traffic: Click a bar to inspect the runs in that period.")
-    if selected_period_start is None:
-        selected_period_start = _selected_period(outcome_selection, outcome_option)
-
-with chart_tab_rate:
-    if success_rate_df.empty:
-        st.info("No succeeded or failed runs in the selected filters.")
-    else:
-        rate_option = ec.cartesian_chart(
-            success_rate_df,
+    with chart_tab_workflow:
+        workflow_option = ec.cartesian_chart(
+            workflow_counts,
             x="period",
-            y="success_rate",
+            y="runs",
             color="workflow",
-            y_title="Success rate (%)",
-            value_format="%.1f%%",
-            axis_label_format="{value}%",
-            y_min=0,
-            y_max=100,
+            kind="bar",
+            stack=True,
+            y_title="Runs",
+            select="single",
             color_order=list(WORKFLOW_LABELS),
             legend=True,
         )
-        st.echarts_chart(
-            _with_series_colors(rate_option, WORKFLOW_COLORS),
-            alt=f"Success rate of AI workflow runs per {grouping.lower()}",
+        workflow_selection = st.echarts_chart(
+            _with_series_colors(workflow_option, WORKFLOW_COLORS),
+            on_select="rerun",
+            key="ai_runs_by_workflow",
+            alt=f"AI workflow runs per {grouping.lower()}, stacked by workflow",
         )
-        st.caption("Cancelled runs are excluded from the success rate.")
+        st.caption(":material/web_traffic: Click a bar to inspect the runs in that period.")
+        selected_period_start = _selected_period(workflow_selection, workflow_option)
 
-with chart_tab_duration:
-    if runtime_df.empty:
-        st.info("No duration data for the selected filters.")
-    else:
-        duration_stat = st.segmented_control(
-            "Runtime statistic",
-            options=["Average", "Median"],
-            default="Average",
-            key="ai_runtime_statistic",
+    with chart_tab_outcome:
+        outcome_option = ec.cartesian_chart(
+            outcome_counts,
+            x="period",
+            y="runs",
+            color="outcome",
+            kind="bar",
+            stack=True,
+            y_title="Runs",
+            select="single",
+            color_order=list(OUTCOME_OPTIONS),
+            legend=True,
         )
-        if duration_stat is None:
-            duration_stat = "Average"
-        duration_column = "avg_minutes" if duration_stat == "Average" else "median_minutes"
-        duration_label = f"{duration_stat} duration (min)"
-        if ignore_cancelled:
-            st.caption("Cancelled runs are excluded from runtime stats.")
+        outcome_selection = st.echarts_chart(
+            _with_series_colors(outcome_option, OUTCOME_COLORS),
+            on_select="rerun",
+            key="ai_runs_by_outcome",
+            alt=f"AI workflow runs per {grouping.lower()}, stacked by outcome",
+        )
+        st.caption(":material/web_traffic: Click a bar to inspect the runs in that period.")
+        if selected_period_start is None:
+            selected_period_start = _selected_period(outcome_selection, outcome_option)
+
+    with chart_tab_rate:
+        if success_rate_df.empty:
+            st.info("No succeeded or failed runs in the selected filters.")
         else:
-            st.caption("Cancelled runs are included and are often much shorter than completed runs.")
+            rate_option = ec.cartesian_chart(
+                success_rate_df,
+                x="period",
+                y="success_rate",
+                color="workflow",
+                y_title="Success rate (%)",
+                value_format="%.1f%%",
+                axis_label_format="{value}%",
+                y_min=0,
+                y_max=100,
+                color_order=list(WORKFLOW_LABELS),
+                legend=True,
+            )
+            st.echarts_chart(
+                _with_series_colors(rate_option, WORKFLOW_COLORS),
+                alt=f"Success rate of AI workflow runs per {grouping.lower()}",
+            )
+            st.caption("Cancelled runs are excluded from the success rate.")
 
-        duration_option = ec.cartesian_chart(
-            duration_by_period,
-            x="period",
-            y=duration_column,
-            color="workflow",
-            y_title=duration_label,
-            value_format="%.1f min",
-            y_min=0,
-            color_order=list(WORKFLOW_LABELS),
-            legend=True,
-        )
-        st.echarts_chart(
-            _with_series_colors(duration_option, WORKFLOW_COLORS),
-            alt=f"{duration_stat} AI workflow runtime per {grouping.lower()}",
-        )
+    with chart_tab_duration:
+        if runtime_df.empty:
+            st.info("No duration data for the selected filters.")
+        else:
+            duration_stat = st.segmented_control(
+                "Runtime statistic",
+                options=["Average", "Median"],
+                default="Average",
+                key="ai_runtime_statistic",
+            )
+            if duration_stat is None:
+                duration_stat = "Average"
+            duration_column = "avg_minutes" if duration_stat == "Average" else "median_minutes"
+            duration_label = f"{duration_stat} duration (min)"
+            if ignore_cancelled:
+                st.caption("Cancelled runs are excluded from runtime stats.")
+            else:
+                st.caption("Cancelled runs are included and are often much shorter than completed runs.")
 
-        with st.container(horizontal=True, vertical_alignment="top"):
-            avg_bar_option = ec.cartesian_chart(
-                duration_by_workflow,
-                x="workflow",
+            duration_option = ec.cartesian_chart(
+                duration_by_period,
+                x="period",
                 y=duration_column,
                 color="workflow",
-                kind="bar",
-                x_type="category",
-                stack=True,
-                title=f"{duration_stat} runtime by workflow",
                 y_title=duration_label,
                 value_format="%.1f min",
+                y_min=0,
                 color_order=list(WORKFLOW_LABELS),
-                legend=False,
-            )
-            avg_bar_option["tooltip"]["trigger"] = "item"
-            avg_bar_option["dataset"]["source"] = avg_bar_option["dataset"]["source"].sort_values(
-                "workflow", key=lambda column: column.map({name: rank for rank, name in enumerate(WORKFLOW_LABELS)})
+                legend=True,
             )
             st.echarts_chart(
-                _with_series_colors(avg_bar_option, WORKFLOW_COLORS),
-                alt=f"{duration_stat} runtime per AI workflow",
+                _with_series_colors(duration_option, WORKFLOW_COLORS),
+                alt=f"{duration_stat} AI workflow runtime per {grouping.lower()}",
             )
 
-            st.echarts_chart(
-                ec.boxplot_chart(
-                    runtime_df,
+            with st.container(horizontal=True, vertical_alignment="top"):
+                avg_bar_option = ec.cartesian_chart(
+                    duration_by_workflow,
                     x="workflow",
-                    y="duration_minutes",
-                    title="Runtime distribution",
-                    y_title="Duration (min)",
+                    y=duration_column,
+                    color="workflow",
+                    kind="bar",
+                    x_type="category",
+                    stack=True,
+                    title=f"{duration_stat} runtime by workflow",
+                    y_title=duration_label,
                     value_format="%.1f min",
-                    order=list(WORKFLOW_LABELS),
-                ),
-                alt="Runtime distribution per AI workflow",
-            )
+                    color_order=list(WORKFLOW_LABELS),
+                    legend=False,
+                )
+                avg_bar_option["tooltip"]["trigger"] = "item"
+                avg_bar_option["dataset"]["source"] = avg_bar_option["dataset"]["source"].sort_values(
+                    "workflow", key=lambda column: column.map({name: rank for rank, name in enumerate(WORKFLOW_LABELS)})
+                )
+                st.echarts_chart(
+                    _with_series_colors(avg_bar_option, WORKFLOW_COLORS),
+                    alt=f"{duration_stat} runtime per AI workflow",
+                )
 
-detail_df = filtered_df
-if selected_period_start is not None:
-    selected_ts = _selected_period_timestamp(selected_period_start, grouping)
-    detail_df = filtered_df[filtered_df["period"] == selected_ts]
-    st.markdown(f"##### {_period_heading(grouping, selected_ts.to_pydatetime())}")
-else:
-    st.markdown("##### Recent runs")
+                st.echarts_chart(
+                    ec.boxplot_chart(
+                        runtime_df,
+                        x="workflow",
+                        y="duration_minutes",
+                        title="Runtime distribution",
+                        y_title="Duration (min)",
+                        value_format="%.1f min",
+                        order=list(WORKFLOW_LABELS),
+                    ),
+                    alt="Runtime distribution per AI workflow",
+                )
 
-detail_view = detail_df.sort_values("created_at", ascending=False).head(200).copy()
-detail_view["Duration"] = detail_view["duration_seconds"].map(_format_duration)
-detail_view["Started"] = detail_view["created_at"]
+    detail_df = filtered_df
+    if selected_period_start is not None:
+        selected_ts = _selected_period_timestamp(selected_period_start, grouping)
+        detail_df = filtered_df[filtered_df["period"] == selected_ts]
+        st.markdown(f"##### {_period_heading(grouping, selected_ts.to_pydatetime())}")
+    else:
+        st.markdown("##### Recent runs")
 
-st.dataframe(
-    detail_view[
-        [
-            "Started",
-            "workflow",
-            "outcome",
-            "display_title",
-            "trigger",
-            "actor",
-            "Duration",
-            "target_url",
-            "run_url",
-        ]
-    ],
-    column_config={
-        "Started": st.column_config.DatetimeColumn("Started", format="MMM DD, YYYY HH:mm"),
-        "workflow": st.column_config.TextColumn("Workflow"),
-        "outcome": st.column_config.TextColumn("Outcome"),
-        "display_title": st.column_config.TextColumn("Title", width="large"),
-        "trigger": st.column_config.TextColumn("Trigger"),
-        "actor": st.column_config.TextColumn("Triggered by"),
-        "Duration": st.column_config.TextColumn("Duration"),
-        "target_url": st.column_config.LinkColumn("PR", display_text="Open PR"),
-        "run_url": st.column_config.LinkColumn("Run", display_text=":material/open_in_new:"),
-    },
-    hide_index=True,
-    width="stretch",
-)
+    detail_view = detail_df.sort_values("created_at", ascending=False).head(200).copy()
+    detail_view["Duration"] = detail_view["duration_seconds"].map(_format_duration)
+    detail_view["Started"] = detail_view["created_at"]
 
-if len(detail_df) > 200:
-    st.caption(f"Showing the 200 most recent of {len(detail_df):,} runs in this selection.")
+    st.dataframe(
+        detail_view[
+            [
+                "Started",
+                "workflow",
+                "outcome",
+                "display_title",
+                "trigger",
+                "actor",
+                "Duration",
+                "target_url",
+                "run_url",
+            ]
+        ],
+        column_config={
+            "Started": st.column_config.DatetimeColumn("Started", format="MMM DD, YYYY HH:mm"),
+            "workflow": st.column_config.TextColumn("Workflow"),
+            "outcome": st.column_config.TextColumn("Outcome"),
+            "display_title": st.column_config.TextColumn("Title", width="large"),
+            "trigger": st.column_config.TextColumn("Trigger"),
+            "actor": st.column_config.TextColumn("Triggered by"),
+            "Duration": st.column_config.TextColumn("Duration"),
+            "target_url": st.column_config.LinkColumn("PR", display_text="Open PR"),
+            "run_url": st.column_config.LinkColumn("Run", display_text=":material/open_in_new:"),
+        },
+        hide_index=True,
+        width="stretch",
+        alt="Recent AI workflow runs with workflow name, outcome, trigger, actor, and duration",
+    )
+
+    if len(detail_df) > 200:
+        st.caption(f"Showing the 200 most recent of {len(detail_df):,} runs in this selection.")
+
+
+render_charts_and_recent_runs()

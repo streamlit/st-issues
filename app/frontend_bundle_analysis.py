@@ -7,7 +7,6 @@ from typing import Any
 import humanize
 import pandas as pd
 import streamlit as st
-import streamlit.components.v1 as components
 
 from app.bundle_release_history import release_mark_lines, style_markers
 from app.bundle_release_history import render as render_release_history
@@ -24,12 +23,12 @@ st.set_page_config(page_title="Frontend bundle analysis", page_icon=":material/i
 
 title_row = st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center")
 with title_row:
-    st.title(":material/inventory_2: Frontend bundle analysis")
+    st.title("Frontend bundle analysis", icon=":material/inventory_2:")
     if st.button(":material/refresh: Refresh Data", type="tertiary"):
         fetch_workflow_runs.clear()
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(max_entries=300, show_spinner=False)
 def process_bundle_artifact(content: bytes) -> list | None:
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as z:
@@ -43,7 +42,7 @@ def process_bundle_artifact(content: bytes) -> list | None:
     return None
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(max_entries=16, show_spinner=False)
 def get_html_report_content(url: str) -> str | None:
     content = download_artifact(url)
     if content:
@@ -212,7 +211,7 @@ def display_bundle_report(html_artifact_url: str | None, title: str) -> None:
         html_content = get_html_report_content(html_artifact_url)
 
     if html_content:
-        components.html(html_content, height=800, scrolling=True)
+        st.iframe(html_content, height=800, alt=f"Interactive HTML report for {title}")
     else:
         st.error("Failed to download or parse HTML report.")
 
@@ -572,9 +571,7 @@ def calculate_delta(current: int, start: int) -> int | None:
     return current - start
 
 
-col1, col2, col3 = st.columns(3)
-
-with col1:
+with st.grid(3):
     st.metric(
         "Total Size (gzip)",
         format_bytes(latest["total_gzip"]),
@@ -582,22 +579,10 @@ with col1:
         delta_color="inverse",
         help="Total size of all JavaScript files after Gzip compression. This is a good approximation of the download size for most users.",
         border=True,
+        height="stretch",
         chart_data=sparkline_data["total_gzip"],
         chart_type="line",
     )
-
-    st.metric(
-        "Entry Size (gzip)",
-        format_bytes(latest["entry_gzip"]),
-        delta=format_bytes(calculate_delta(latest["entry_gzip"], start_run["entry_gzip"])),
-        delta_color="inverse",
-        help="Size of the entry point chunks (initial load) after Gzip compression. Smaller entry size means faster initial page load.",
-        border=True,
-        chart_data=sparkline_data["entry_gzip"],
-        chart_type="line",
-    )
-
-with col2:
     st.metric(
         "Total Size (brotli)",
         format_bytes(latest["total_brotli"]),
@@ -605,22 +590,10 @@ with col2:
         delta_color="inverse",
         help="Total size of all JavaScript files after Brotli compression. Brotli usually provides better compression than Gzip but is slower to compress.",
         border=True,
+        height="stretch",
         chart_data=sparkline_data["total_brotli"],
         chart_type="line",
     )
-
-    st.metric(
-        "Entry Size (brotli)",
-        format_bytes(latest["entry_brotli"]),
-        delta=format_bytes(calculate_delta(latest["entry_brotli"], start_run["entry_brotli"])),
-        delta_color="inverse",
-        help="Size of the entry point chunks (initial load) after Brotli compression.",
-        border=True,
-        chart_data=sparkline_data["entry_brotli"],
-        chart_type="line",
-    )
-
-with col3:
     st.metric(
         "Total Size (parsed)",
         format_bytes(latest["total_parsed"]),
@@ -628,10 +601,32 @@ with col3:
         delta_color="inverse",
         help="Total size of the JavaScript code after decompression (as it exists in memory). This affects parsing and execution time in the browser.",
         border=True,
+        height="stretch",
         chart_data=sparkline_data["total_parsed"],
         chart_type="line",
     )
-
+    st.metric(
+        "Entry Size (gzip)",
+        format_bytes(latest["entry_gzip"]),
+        delta=format_bytes(calculate_delta(latest["entry_gzip"], start_run["entry_gzip"])),
+        delta_color="inverse",
+        help="Size of the entry point chunks (initial load) after Gzip compression. Smaller entry size means faster initial page load.",
+        border=True,
+        height="stretch",
+        chart_data=sparkline_data["entry_gzip"],
+        chart_type="line",
+    )
+    st.metric(
+        "Entry Size (brotli)",
+        format_bytes(latest["entry_brotli"]),
+        delta=format_bytes(calculate_delta(latest["entry_brotli"], start_run["entry_brotli"])),
+        delta_color="inverse",
+        help="Size of the entry point chunks (initial load) after Brotli compression.",
+        border=True,
+        height="stretch",
+        chart_data=sparkline_data["entry_brotli"],
+        chart_type="line",
+    )
     st.metric(
         "Entry Size (parsed)",
         format_bytes(latest["entry_parsed"]),
@@ -639,6 +634,7 @@ with col3:
         delta_color="inverse",
         help="Size of the entry point chunks after decompression.",
         border=True,
+        height="stretch",
         chart_data=sparkline_data["entry_parsed"],
         chart_type="line",
     )
@@ -788,50 +784,59 @@ column_config = {
     ),
 }
 
-selection = st.dataframe(
-    display_df[
-        [
-            "created_at",
-            "total_gzip_fmt",
-            "total_gzip_change",
-            "entry_gzip_fmt",
-            "entry_gzip_change",
-            "total_brotli_fmt",
-            "total_brotli_change",
-            "entry_brotli_fmt",
-            "entry_brotli_change",
-            "total_parsed_fmt",
-            "total_parsed_change",
-            "entry_parsed_fmt",
-            "entry_parsed_change",
-            "asset_js_gzip_fmt",
-            "asset_js_gzip_change",
-            "asset_css_gzip_fmt",
-            "asset_css_gzip_change",
-            "asset_other_gzip_fmt",
-            "asset_other_gzip_change",
-            "run_url",
-            "commit_url",
-            "html_report_url",
-        ]
-    ],
-    column_config=column_config,
-    hide_index=True,
-    selection_mode="single-row",
-    on_select="rerun",
-    width="stretch",
-)
 
-if selection["selection"]["rows"]:
-    row_idx = selection["selection"]["rows"][0]
-    selected_row = display_df.iloc[row_idx]
+@st.fragment
+def render_bundle_history_section(history_df: pd.DataFrame) -> None:
+    selection = st.dataframe(
+        history_df[
+            [
+                "created_at",
+                "total_gzip_fmt",
+                "total_gzip_change",
+                "entry_gzip_fmt",
+                "entry_gzip_change",
+                "total_brotli_fmt",
+                "total_brotli_change",
+                "entry_brotli_fmt",
+                "entry_brotli_change",
+                "total_parsed_fmt",
+                "total_parsed_change",
+                "entry_parsed_fmt",
+                "entry_parsed_change",
+                "asset_js_gzip_fmt",
+                "asset_js_gzip_change",
+                "asset_css_gzip_fmt",
+                "asset_css_gzip_change",
+                "asset_other_gzip_fmt",
+                "asset_other_gzip_change",
+                "run_url",
+                "commit_url",
+                "html_report_url",
+            ]
+        ],
+        column_config=column_config,
+        hide_index=True,
+        selection_mode="single-row",
+        on_select="rerun",
+        key="bundle_history_df",
+        width="stretch",
+        alt="Frontend bundle size history across develop workflow runs",
+    )
 
-    if selected_row["html_artifact_url"]:
-        st.subheader("Bundle Analysis Report")
-        display_bundle_report(selected_row["html_artifact_url"], "the selected bundle analysis report")
-    else:
-        st.warning("No HTML report available for this run.")
+    if selection["selection"]["rows"]:
+        row_idx = selection["selection"]["rows"][0]
+        selected_row = history_df.iloc[row_idx]
+
+        if selected_row["html_artifact_url"]:
+            st.subheader("Bundle Analysis Report")
+            with st.skeleton(height=800):
+                display_bundle_report(selected_row["html_artifact_url"], "the selected bundle analysis report")
+        else:
+            st.warning("No HTML report available for this run.")
+
+
+render_bundle_history_section(display_df)
 
 st.divider()
 
-render_release_history()
+st.fragment(render_release_history)()

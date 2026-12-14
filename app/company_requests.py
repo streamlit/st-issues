@@ -17,7 +17,7 @@ st.set_page_config(
     page_icon=":material/apartment:",
 )
 
-st.title(":material/apartment: Company requests")
+st.title("Company requests", icon=":material/apartment:")
 st.caption("Analyze which companies engaged with a GitHub issue through reactions and comments.")
 
 # Input field
@@ -208,6 +208,7 @@ if issue_number:
             width="stretch",
             hide_index=True,
             height=600,
+            alt="Engaged GitHub users and company metadata for the selected issue",
         )
 
         # Reaction breakdown

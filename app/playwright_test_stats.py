@@ -51,7 +51,7 @@ st.set_page_config(page_title="Playwright test stats", page_icon=":material/thea
 
 title_row = st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center")
 with title_row:
-    st.title(":material/theater_comedy: Playwright test stats")
+    st.title("Playwright test stats", icon=":material/theater_comedy:")
     if st.button(":material/refresh: Refresh Data", type="tertiary"):
         fetch_workflow_runs.clear()
 
@@ -88,7 +88,7 @@ else:
     since_date = None
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(max_entries=300, show_spinner=False)
 def get_test_stats_from_artifact(run_id: int) -> dict[str, Any] | None:
     """Download and parse the test-stats.json from a playwright workflow run."""
     artifacts = fetch_artifacts(run_id)
@@ -210,70 +210,66 @@ reruns_latest = int(latest["total_reruns"])
 
 sparkline_data = df.tail(20)
 
-col1, col2, col3 = st.columns(3)
+mean_delta = latest["mean_duration_s"] - oldest["mean_duration_s"]
+median_delta = latest["median_duration_s"] - oldest["median_duration_s"]
+memory_delta = latest["total_memory_mb"] - oldest["total_memory_mb"]
 
-with col1:
+with st.grid(3):
     st.metric(
         "Total Tests",
         f"{int(latest['total_tests']):,}",
         delta=f"{tests_delta:+,}",
         delta_color="off",
         border=True,
+        height="stretch",
         chart_data=sparkline_data["total_tests"],
         chart_type="line",
     )
-with col2:
     st.metric(
         "Session Duration",
         f"{latest['session_duration_s'] / 60:.1f} min",
         delta=f"{session_delta / 60:+.1f} min",
         delta_color="inverse",
         border=True,
+        height="stretch",
         chart_data=sparkline_data["session_duration_s"],
         chart_type="line",
     )
-with col3:
     st.metric(
         "Reruns (latest)",
         reruns_latest,
         border=True,
+        height="stretch",
         chart_data=sparkline_data["total_reruns"],
         chart_type="line",
     )
-
-mean_delta = latest["mean_duration_s"] - oldest["mean_duration_s"]
-median_delta = latest["median_duration_s"] - oldest["median_duration_s"]
-memory_delta = latest["total_memory_mb"] - oldest["total_memory_mb"]
-
-col1, col2, col3 = st.columns(3)
-
-with col1:
     st.metric(
         "Mean Test Duration",
         f"{latest['mean_duration_s']:.2f}s",
         delta=f"{mean_delta:+.2f}s",
         delta_color="inverse",
         border=True,
+        height="stretch",
         chart_data=sparkline_data["mean_duration_s"],
         chart_type="line",
     )
-with col2:
     st.metric(
         "Median Test Duration",
         f"{latest['median_duration_s']:.2f}s",
         delta=f"{median_delta:+.2f}s",
         delta_color="inverse",
         border=True,
+        height="stretch",
         chart_data=sparkline_data["median_duration_s"],
         chart_type="line",
     )
-with col3:
     st.metric(
         "Total Memory",
         f"{latest['total_memory_mb'] / 1024:.1f} GB",
         delta=f"{memory_delta / 1024:+.1f} GB",
         delta_color="inverse",
         border=True,
+        height="stretch",
         chart_data=sparkline_data["total_memory_mb"],
         chart_type="line",
     )
@@ -387,42 +383,58 @@ st.caption(":material/keyboard_arrow_down: Select a row to view detailed stats f
 history_df = df.sort_values("created_at", ascending=False).copy()
 history_df["session_duration_min"] = history_df["session_duration_s"] / 60
 
-df_selection = st.dataframe(
-    history_df,
-    width="stretch",
-    column_config={
-        "created_at": st.column_config.DatetimeColumn("Date", format="distance"),
-        "commit_sha": st.column_config.TextColumn("Commit"),
-        "total_tests": st.column_config.NumberColumn("Total Tests"),
-        "passed": st.column_config.NumberColumn("Passed"),
-        "failed": st.column_config.NumberColumn("Failed"),
-        "total_reruns": st.column_config.NumberColumn("Reruns"),
-        "session_duration_min": st.column_config.NumberColumn("Session (min)", format="%.1f"),
-        "mean_duration_s": st.column_config.NumberColumn("Mean Duration (s)", format="%.2f"),
-        "total_memory_mb": st.column_config.NumberColumn("Memory (MB)", format="%.0f"),
-        "run_url": st.column_config.LinkColumn("Workflow Run", display_text="View Run"),
-        "commit_url": st.column_config.LinkColumn(
-            "Commit",
-            display_text="https://github.com/streamlit/streamlit/commit/([a-f0-9]{7}).*",
-        ),
-    },
-    hide_index=True,
-    column_order=[
-        "created_at",
-        "total_tests",
-        "passed",
-        "failed",
-        "total_reruns",
-        "session_duration_min",
-        "mean_duration_s",
-        "total_memory_mb",
-        "commit_url",
-        "run_url",
-    ],
-    on_select="rerun",
-    selection_mode="single-row",
-    key="run_history_df",
-)
+
+@st.fragment
+def render_run_history_section(runs_df: pd.DataFrame) -> None:
+    df_selection = st.dataframe(
+        runs_df,
+        width="stretch",
+        column_config={
+            "created_at": st.column_config.DatetimeColumn("Date", format="distance"),
+            "commit_sha": st.column_config.TextColumn("Commit"),
+            "total_tests": st.column_config.NumberColumn("Total Tests"),
+            "passed": st.column_config.NumberColumn("Passed"),
+            "failed": st.column_config.NumberColumn("Failed"),
+            "total_reruns": st.column_config.NumberColumn("Reruns"),
+            "session_duration_min": st.column_config.NumberColumn("Session (min)", format="%.1f"),
+            "mean_duration_s": st.column_config.NumberColumn("Mean Duration (s)", format="%.2f"),
+            "total_memory_mb": st.column_config.NumberColumn("Memory (MB)", format="%.0f"),
+            "run_url": st.column_config.LinkColumn("Workflow Run", display_text="View Run"),
+            "commit_url": st.column_config.LinkColumn(
+                "Commit",
+                display_text="https://github.com/streamlit/streamlit/commit/([a-f0-9]{7}).*",
+            ),
+        },
+        hide_index=True,
+        column_order=[
+            "created_at",
+            "total_tests",
+            "passed",
+            "failed",
+            "total_reruns",
+            "session_duration_min",
+            "mean_duration_s",
+            "total_memory_mb",
+            "commit_url",
+            "run_url",
+        ],
+        on_select="rerun",
+        selection_mode="single-row",
+        key="run_history_df",
+        alt="Historical Playwright E2E workflow runs with test counts, durations, reruns, and memory",
+    )
+
+    if df_selection["selection"]["rows"]:
+        selected_idx = df_selection["selection"]["rows"][0]
+        selected_row = runs_df.iloc[selected_idx]
+        selected_run_id = selected_row["run_id"]
+
+        if selected_run_id in raw_stats:
+            display_run_details(raw_stats[selected_run_id], selected_row)
+        else:
+            st.warning("Stats data not available for this run.")
+    else:
+        st.info("Select a row from the table above to view detailed stats for that run.")
 
 
 # ── Detail view for a selected run ───────────────────────────────────────────
@@ -439,33 +451,35 @@ def display_run_details(stats: dict[str, Any], run_record: pd.Series) -> None:
     st.header(f"Details for commit {run_record['commit_sha']}")
 
     # ── Summary metrics ──────────────────────────────────────────────────
-    col1, col2, col3, col4 = st.columns(4)
-    col1.metric("Total Tests", f"{summary.get('total_tests', 0):,}", border=True)
-    col2.metric("Passed", f"{summary.get('passed', 0):,}", border=True)
-    col3.metric("Failed", summary.get("failed", 0), border=True)
-    col4.metric("Skipped", summary.get("skipped", 0), border=True)
-
-    col1, col2, col3, col4 = st.columns(4)
-    col1.metric(
-        "Session Duration",
-        f"{duration.get('session_duration_seconds', 0) / 60:.1f} min",
-        border=True,
-    )
-    col2.metric(
-        "Total Test Time",
-        f"{duration.get('total_test_time_seconds', 0) / 60:.1f} min",
-        border=True,
-    )
-    col3.metric(
-        "Mean Duration",
-        f"{duration.get('mean_duration_seconds', 0):.2f}s",
-        border=True,
-    )
-    col4.metric(
-        "Median Duration",
-        f"{duration.get('median_duration_seconds', 0):.2f}s",
-        border=True,
-    )
+    with st.grid(4):
+        st.metric("Total Tests", f"{summary.get('total_tests', 0):,}", border=True, height="stretch")
+        st.metric("Passed", f"{summary.get('passed', 0):,}", border=True, height="stretch")
+        st.metric("Failed", summary.get("failed", 0), border=True, height="stretch")
+        st.metric("Skipped", summary.get("skipped", 0), border=True, height="stretch")
+        st.metric(
+            "Session Duration",
+            f"{duration.get('session_duration_seconds', 0) / 60:.1f} min",
+            border=True,
+            height="stretch",
+        )
+        st.metric(
+            "Total Test Time",
+            f"{duration.get('total_test_time_seconds', 0) / 60:.1f} min",
+            border=True,
+            height="stretch",
+        )
+        st.metric(
+            "Mean Duration",
+            f"{duration.get('mean_duration_seconds', 0):.2f}s",
+            border=True,
+            height="stretch",
+        )
+        st.metric(
+            "Median Duration",
+            f"{duration.get('median_duration_seconds', 0):.2f}s",
+            border=True,
+            height="stretch",
+        )
 
     # ── Browser breakdown ────────────────────────────────────────────────
     st.subheader("Browser Breakdown")
@@ -504,6 +518,7 @@ def display_run_details(stats: dict[str, Any], run_record: pd.Series) -> None:
                 browser_df,
                 hide_index=True,
                 width="stretch",
+                alt="Playwright test counts and failures broken down by browser",
             )
 
     # ── Slowest tests ────────────────────────────────────────────────────
@@ -598,6 +613,7 @@ def display_run_details(stats: dict[str, Any], run_record: pd.Series) -> None:
             },
             hide_index=True,
             width="stretch",
+            alt="Playwright test modules sorted by total duration",
         )
 
     # ── xdist worker distribution ────────────────────────────────────────
@@ -687,6 +703,7 @@ def display_run_details(stats: dict[str, Any], run_record: pd.Series) -> None:
             },
             hide_index=True,
             width="stretch",
+            alt="Playwright tests that required reruns during this workflow run",
         )
 
     # ── Environment info ─────────────────────────────────────────────────
@@ -704,14 +721,4 @@ def display_run_details(stats: dict[str, Any], run_record: pd.Series) -> None:
         )
 
 
-if df_selection["selection"]["rows"]:
-    selected_idx = df_selection["selection"]["rows"][0]
-    selected_row = history_df.iloc[selected_idx]
-    selected_run_id = selected_row["run_id"]
-
-    if selected_run_id in raw_stats:
-        display_run_details(raw_stats[selected_run_id], selected_row)
-    else:
-        st.warning("Stats data not available for this run.")
-else:
-    st.info("Select a row from the table above to view detailed stats for that run.")
+render_run_history_section(history_df)

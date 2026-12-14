@@ -304,6 +304,7 @@ def render_release_table(view: pd.DataFrame) -> None:
         },
         hide_index=True,
         width="stretch",
+        alt="Frontend bundle and wheel size history by Streamlit release",
     )
 
 

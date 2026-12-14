@@ -28,7 +28,7 @@ st.set_page_config(page_title=TITLE)
 
 title_row = st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center")
 with title_row:
-    st.title(":material/lightbulb: Lighthouse performance")
+    st.title("Lighthouse performance", icon=":material/lightbulb:")
 
 tab = segmented_tabs(
     options=["Runs", "Interpret metrics", "Write a test"],
@@ -54,12 +54,12 @@ reset_selection_on_page_change("perf_lighthouse_runs")
 render_selected_commit_sidebar()
 
 
-@st.cache_data(ttl=60 * 60 * 12, refresh_mode="background")
+@st.cache_data(ttl=60 * 60 * 12, show_spinner="Fetching recent commits...", refresh_mode="background")
 def get_commits(branch_name: str, limit: int = 20) -> list[str]:
     return get_commit_hashes_for_branch_name(branch_name, limit=limit)
 
 
-@st.cache_data(ttl=60 * 60 * 12, refresh_mode="background")
+@st.cache_data(ttl=60 * 60 * 12, show_spinner="Fetching Lighthouse results...", refresh_mode="background")
 def get_lighthouse_results(commit_hash: str) -> tuple:
     return get_artifact_results(commit_hash, "lighthouse")
 
@@ -191,4 +191,4 @@ selected_shas = [
 update_selected_commit(selected_shas, selection_key="lighthouse-runs")
 
 with st.expander("Raw Data"):
-    st.dataframe(df)
+    st.dataframe(df, alt="Raw Lighthouse scores across recent develop runs")

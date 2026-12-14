@@ -7,7 +7,7 @@ enableRich = true
 [server]
 enableStaticServing = true
 enableAgentApi = true
-agentRunTimeout = 180
+agentWaitTimeout = 180
 
 [runner]
 # Hard-expire background caches at 4× ttl (stale window is 3× ttl).

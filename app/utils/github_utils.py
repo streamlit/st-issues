@@ -485,7 +485,7 @@ class _IssueViewCountsFetcher:
 fetch_issue_view_counts = _IssueViewCountsFetcher()
 
 
-@st.cache_data(ttl=60 * 5, refresh_mode="background")  # cache for 5 minutes
+@st.cache_data(ttl=60 * 5, show_spinner="Fetching issue details...", refresh_mode="background")  # cache for 5 minutes
 def get_issue_data(repo: str, issue_number: str) -> dict[str, Any] | None:
     """Fetch issue data from GitHub API.
 
@@ -530,7 +530,7 @@ def extract_issue_metadata(issue_data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-@st.cache_data(ttl=60 * 5, refresh_mode="background")  # cache for 5 minutes
+@st.cache_data(ttl=60 * 5, show_spinner="Fetching issue comments...", refresh_mode="background")  # cache for 5 minutes
 def get_issue_comments(repo: str, issue_number: str) -> list[dict[str, Any]] | None:
     """Fetch comments for a GitHub issue.
 
@@ -645,7 +645,9 @@ def load_issue_data() -> bool:
         return False
 
 
-@st.cache_data(ttl=60 * 15, max_entries=24, refresh_mode="background")  # cache for 15 minutes
+@st.cache_data(
+    ttl=60 * 15, max_entries=24, show_spinner="Fetching GitHub issues...", refresh_mode="background"
+)  # cache for 15 minutes
 def get_all_github_issues(
     state: Literal["open", "closed", "all"] = "all",
 ) -> list[dict[str, Any]]:
@@ -688,7 +690,9 @@ def get_all_github_issues(
     return issues
 
 
-@st.cache_data(ttl=60 * 15, max_entries=128, refresh_mode="background")  # cache for 15 minutes
+@st.cache_data(
+    ttl=60 * 15, max_entries=128, show_spinner="Fetching GitHub pull requests...", refresh_mode="background"
+)  # cache for 15 minutes
 def get_all_github_prs(
     state: Literal["open", "closed", "all"] = "all",
     repo: str = "streamlit/streamlit",
@@ -1482,7 +1486,9 @@ def fetch_workflow_runs_ids(check_suite_id: str) -> list[str]:
     return []
 
 
-@st.cache_data(ttl=60 * 60 * 6, refresh_mode="background")  # cache for 6 hours
+@st.cache_data(
+    ttl=60 * 60 * 6, show_spinner="Fetching issue comment counts...", refresh_mode="background"
+)  # cache for 6 hours
 def get_count_issues_commented_by_user(
     username: str, aliases: tuple[str, ...] = (), _repo: str = "streamlit/streamlit"
 ) -> int:

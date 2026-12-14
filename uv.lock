@@ -1998,7 +1998,7 @@ requires-dist = [
     { name = "pytz" },
     { name = "scipy" },
     { name = "seaborn" },
-    { name = "streamlit", extras = ["performance"], specifier = ">=1.67" },
+    { name = "streamlit", extras = ["performance"], specifier = ">=1.68" },
     { name = "streamlit-aggrid" },
     { name = "streamlit-extras" },
     { name = "streamlit-folium" },

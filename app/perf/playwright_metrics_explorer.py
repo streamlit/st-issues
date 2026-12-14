@@ -2,8 +2,6 @@ import datetime as dt
 import json
 from typing import Any
 
-import altair as alt
-import pandas as pd
 import streamlit as st
 
 from app.perf.utils.charting import make_gantt_entry
@@ -41,13 +39,15 @@ def render_metrics_explorer() -> None:
         "phases": get_phases_for_all_profiles(json_file_as_dict),
     }
 
-    @st.cache_data(ttl=60 * 60 * 12, refresh_mode="background")
+    @st.cache_data(ttl=60 * 60 * 12, max_entries=8, show_spinner="Parsing trace JSON...", refresh_mode="background")
     def get_json_data(the_file: Any) -> dict:
         return json.load(the_file)
 
     data = get_json_data(json_file)
 
-    @st.cache_data(ttl=60 * 60 * 12, refresh_mode="background")
+    @st.cache_data(
+        ttl=60 * 60 * 12, max_entries=8, show_spinner="Building performance timeline...", refresh_mode="background"
+    )
     def get_gantt_data(the_data: dict) -> dict:
         timestamp_parsed = dt.datetime.strptime(json_file.name.split("_")[0], "%Y%m%d%H%M%S")
 
@@ -86,28 +86,55 @@ def render_metrics_explorer() -> None:
 
     gantt_data = get_gantt_data(data)
 
-    gantt_df = pd.DataFrame(gantt_data["gantt_data"])
-    gantt_df["Duration (ms)"] = (gantt_df["Finish"] - gantt_df["Start"]).dt.total_seconds() * 1000
-
-    chart = (
-        alt.Chart(gantt_df, title="Performance metrics")
-        .mark_bar()
-        .encode(  # ty: ignore[missing-attribute]
-            x=alt.X("Start:T", title="Time", scale=alt.Scale(nice=False)),
-            x2="Finish:T",
-            y=alt.Y("Task:N", title="Measurement"),
-            color=alt.Color("Location:N"),
-            tooltip=[
-                "Task:N",
-                "Location:N",
-                alt.Tooltip("Duration (ms):Q", format=",.1f"),
-                alt.Tooltip("Start:T", format="%H:%M:%S.%L"),
-                alt.Tooltip("Finish:T", format="%H:%M:%S.%L"),
-            ],
+    gantt_rows: list[dict[str, Any]] = gantt_data["gantt_data"]
+    if gantt_rows:
+        tasks = list(dict.fromkeys(str(entry["Task"]) for entry in gantt_rows))
+        locations = list(dict.fromkeys(str(entry["Location"]) for entry in gantt_rows))
+        min_start: dt.datetime = min(entry["Start"] for entry in gantt_rows)
+        max_finish: dt.datetime = max(entry["Finish"] for entry in gantt_rows)
+        series = [
+            {
+                "type": "lines",
+                "name": location,
+                "coordinateSystem": "cartesian2d",
+                "lineStyle": {"width": 14, "opacity": 1},
+                "data": [
+                    {
+                        "name": (
+                            f"{entry['Task']}<br/>Location: {location}"
+                            f"<br/>Duration: {(entry['Finish'] - entry['Start']).total_seconds() * 1000:.1f} ms"
+                            f"<br/>Start: {entry['Start'].strftime('%H:%M:%S.%f')[:-3]}"
+                            f"<br/>Finish: {entry['Finish'].strftime('%H:%M:%S.%f')[:-3]}"
+                        ),
+                        "coords": [
+                            [entry["Start"].isoformat(), str(entry["Task"])],
+                            [entry["Finish"].isoformat(), str(entry["Task"])],
+                        ],
+                    }
+                    for entry in gantt_rows
+                    if str(entry["Location"]) == location
+                ],
+            }
+            for location in locations
+        ]
+        st.echarts_chart(
+            {
+                "title": {"text": "Performance metrics", "left": 0},
+                "legend": {"type": "scroll", "top": 32, "left": "center"},
+                "grid": {"top": 72},
+                "tooltip": {"trigger": "item", "formatter": "{b}"},
+                "xAxis": {
+                    "type": "time",
+                    "name": "Time",
+                    "min": min_start.isoformat(),
+                    "max": max_finish.isoformat(),
+                },
+                "yAxis": {"type": "category", "name": "Measurement", "data": tasks},
+                "series": series,
+            },
+            height=max(320, 60 + 28 * len(tasks)),
+            alt="Timeline of captured performance phases by measurement and location",
         )
-    )
-
-    st.altair_chart(chart, alt="Timeline of captured performance phases by measurement and location")
 
     st.divider()
 

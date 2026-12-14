@@ -22,7 +22,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
     layout="centered",
 )
-st.title(":material/inbox: Open issues")
+st.title("Open issues", icon=":material/inbox:")
 
 
 GROWTH_PERIODS = {
@@ -107,9 +107,9 @@ if st.sidebar.button(":material/refresh: Refresh data", width="stretch"):
     fetch_wiki_issue_repros.clear()
 
 
-# Add checkbox for showing statistics
-show_statistics = st.sidebar.checkbox("Show issue statistics", value=False)
-show_reactions_growth = st.sidebar.checkbox("Show reactions growth", value=False)
+# Add toggles for optional statistics and reactions growth
+show_statistics = st.sidebar.toggle("Show issue statistics", value=False)
+show_reactions_growth = st.sidebar.toggle("Show reactions growth", value=False)
 
 if show_reactions_growth:
     reaction_growth_period = st.sidebar.selectbox("Reaction growth period", options=GROWTH_PERIODS.keys(), index=1)
@@ -142,7 +142,7 @@ for label in labels_to_remove:
 
 filter_labels = st.sidebar.multiselect("Filter by label", list(all_labels), default=default_filters)
 
-worth_working_on = st.sidebar.checkbox(
+worth_working_on = st.sidebar.toggle(
     "Issues worth working on",
     value=False,
     help=(
@@ -307,6 +307,7 @@ else:
         df[columns_to_display],
         column_config=column_config,  # type: ignore[arg-type]
         hide_index=True,
+        alt="Open Streamlit GitHub issues sorted by reactions and metadata",
     )
 
     # Display statistics if checkbox is checked

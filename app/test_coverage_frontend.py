@@ -7,7 +7,6 @@ from zipfile import ZipFile
 
 import pandas as pd
 import streamlit as st
-import streamlit.components.v1 as components
 
 from app.utils import echarts as ec
 from app.utils.coverage_parsers import parse_vitest_coverage_payload
@@ -26,7 +25,7 @@ st.set_page_config(page_title="Frontend test coverage", page_icon=":material/umb
 # GitHub API configuration is now imported
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(max_entries=32, show_spinner=False)
 def deploy_coverage_report(run_id: int) -> str | None:
     """Deploy the HTML coverage report to smokeshow."""
     # Fetch artifacts
@@ -64,7 +63,7 @@ def display_coverage_report_dialog(run_id: int) -> None:
             return
         st.caption(f"[Open fullscreen :material/open_in_new:]({report_url})")
         # Display the iframe in a dialog
-        components.iframe(report_url, height=600, scrolling=True)
+        st.iframe(report_url, height=600, alt="Interactive HTML frontend test coverage report")
 
 
 # Get PR number from query parameters if available
@@ -74,7 +73,7 @@ pr_number = query_params.get("pr")
 # Page title and description
 title_row = st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center")
 with title_row:
-    st.title(":material/umbrella: Frontend test coverage")
+    st.title("Frontend test coverage", icon=":material/umbrella:")
     if st.button(":material/refresh: Refresh Data", type="tertiary"):
         fetch_workflow_runs.clear()
 if pr_number is not None:
@@ -137,7 +136,7 @@ def parse_vitest_coverage_json(coverage_file: Any) -> tuple[dict, dict] | tuple[
         return None, None
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(max_entries=300, show_spinner=False)
 def get_coverage_data_from_artifact(run_id: int) -> dict[str, Any] | None:
     """Get coverage data from the artifact of a workflow run."""
     artifacts = fetch_artifacts(run_id)
@@ -186,7 +185,7 @@ def get_coverage_data_from_artifact(run_id: int) -> dict[str, Any] | None:
     return None
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(max_entries=300, show_spinner=False)
 def get_html_report_url(run_id: int) -> str | None:
     """Get the download URL for the HTML coverage report artifact."""
     artifacts = fetch_artifacts(run_id)
@@ -358,6 +357,7 @@ def display_coverage_details(
             "Branches Total",
             "Branches Coverage %",
         ],
+        alt="Per-file frontend lines, functions, and branches test coverage",
     )
 
     col1, col2 = st.columns(2)
@@ -804,118 +804,124 @@ coverage_history_df["lines_coverage_change"] = coverage_history_df["lines_pct"].
 # Add HTML report URLs to the dataframe
 coverage_history_df["html_report_url"] = coverage_history_df["run_id"].apply(get_html_report_url)
 
-# Display the dataframe with row selection enabled
-df_selection = st.dataframe(
-    coverage_history_df,
-    width="stretch",
-    column_config={
-        "created_at": st.column_config.DatetimeColumn("Date", format="distance"),
-        "commit_sha": st.column_config.TextColumn("Commit"),
-        "lines_pct": st.column_config.ProgressColumn(
-            "Lines Coverage %",
-            help="Percentage of lines covered by tests",
-            format="%.1f%%",
-            min_value=0,
-            max_value=100,
-        ),
-        "functions_pct": st.column_config.ProgressColumn(
-            "Functions Coverage %",
-            help="Percentage of functions covered by tests",
-            format="%.1f%%",
-            min_value=0,
-            max_value=100,
-        ),
-        "branches_pct": st.column_config.ProgressColumn(
-            "Branches Coverage %",
-            help="Percentage of branches covered by tests",
-            format="%.1f%%",
-            min_value=0,
-            max_value=100,
-        ),
-        "lines_coverage_change": st.column_config.NumberColumn(
-            "Coverage Change",
-            help="Change in lines coverage percentage compared to the previous commit",
-            format="%.2f%%",
-        ),
-        "lines_total": st.column_config.NumberColumn("Total Lines"),
-        "lines_covered": st.column_config.NumberColumn("Covered Lines"),
-        "run_url": st.column_config.LinkColumn("Workflow Run", display_text="View Run"),
-        "commit_url": st.column_config.LinkColumn(
-            "Commit",
-            display_text="https://github.com/streamlit/streamlit/commit/([a-f0-9]{7}).*",
-        ),
-        "html_report_url": st.column_config.LinkColumn(
-            "HTML Report",
-            display_text="Download",
-            help="Download the full HTML coverage report",
-        ),
-    },
-    hide_index=True,
-    column_order=[
-        "created_at",
-        "lines_total",
-        "lines_covered",
-        "lines_coverage_change",
-        "lines_pct",
-        "functions_pct",
-        "branches_pct",
-        "html_report_url",
-        "commit_url",
-        "run_url",
-    ],
-    on_select="rerun",
-    selection_mode="single-row",
-    key="coverage_history_df",
-)
 
-# Check if a row was selected from the dataframe
-if df_selection["selection"]["rows"]:
-    # Get the selected row index
-    selected_row_index = df_selection["selection"]["rows"][0]
-    selected_row = coverage_history_df.iloc[selected_row_index]
+@st.fragment
+def render_coverage_history_section(history_df: pd.DataFrame) -> None:
+    df_selection = st.dataframe(
+        history_df,
+        width="stretch",
+        column_config={
+            "created_at": st.column_config.DatetimeColumn("Date", format="distance"),
+            "commit_sha": st.column_config.TextColumn("Commit"),
+            "lines_pct": st.column_config.ProgressColumn(
+                "Lines Coverage %",
+                help="Percentage of lines covered by tests",
+                format="%.1f%%",
+                min_value=0,
+                max_value=100,
+            ),
+            "functions_pct": st.column_config.ProgressColumn(
+                "Functions Coverage %",
+                help="Percentage of functions covered by tests",
+                format="%.1f%%",
+                min_value=0,
+                max_value=100,
+            ),
+            "branches_pct": st.column_config.ProgressColumn(
+                "Branches Coverage %",
+                help="Percentage of branches covered by tests",
+                format="%.1f%%",
+                min_value=0,
+                max_value=100,
+            ),
+            "lines_coverage_change": st.column_config.NumberColumn(
+                "Coverage Change",
+                help="Change in lines coverage percentage compared to the previous commit",
+                format="%.2f%%",
+            ),
+            "lines_total": st.column_config.NumberColumn("Total Lines"),
+            "lines_covered": st.column_config.NumberColumn("Covered Lines"),
+            "run_url": st.column_config.LinkColumn("Workflow Run", display_text="View Run"),
+            "commit_url": st.column_config.LinkColumn(
+                "Commit",
+                display_text="https://github.com/streamlit/streamlit/commit/([a-f0-9]{7}).*",
+            ),
+            "html_report_url": st.column_config.LinkColumn(
+                "HTML Report",
+                display_text="Download",
+                help="Download the full HTML coverage report",
+            ),
+        },
+        hide_index=True,
+        column_order=[
+            "created_at",
+            "lines_total",
+            "lines_covered",
+            "lines_coverage_change",
+            "lines_pct",
+            "functions_pct",
+            "branches_pct",
+            "html_report_url",
+            "commit_url",
+            "run_url",
+        ],
+        on_select="rerun",
+        selection_mode="single-row",
+        key="coverage_history_df",
+        alt="Historical frontend test coverage runs on develop",
+    )
 
-    selected_run_id = selected_row["run_id"]
+    # Check if a row was selected from the dataframe
+    if df_selection["selection"]["rows"]:
+        # Get the selected row index
+        selected_row_index = df_selection["selection"]["rows"][0]
+        selected_row = history_df.iloc[selected_row_index]
+        selected_run_id = selected_row["run_id"]
 
-    # Fetch artifacts for the selected run
-    artifacts = fetch_artifacts(selected_run_id)
+        with st.skeleton(height=400):
+            # Fetch artifacts for the selected run
+            artifacts = fetch_artifacts(selected_run_id)
 
-    coverage_json_artifact = None
-    for artifact in artifacts:
-        if artifact["name"] == "vitest_coverage_json":
-            coverage_json_artifact = artifact
-            break
+            coverage_json_artifact = None
+            for artifact in artifacts:
+                if artifact["name"] == "vitest_coverage_json":
+                    coverage_json_artifact = artifact
+                    break
 
-    if coverage_json_artifact:
-        # Download the artifact
-        artifact_content = download_artifact(coverage_json_artifact["archive_download_url"])
+            if coverage_json_artifact:
+                # Download the artifact
+                artifact_content = download_artifact(coverage_json_artifact["archive_download_url"])
 
-        if artifact_content:
-            # Extract the coverage JSON file from the zip
-            try:
-                with ZipFile(BytesIO(artifact_content)) as zip_file:
-                    file_list = zip_file.namelist()
-                    # Find a JSON file that contains coverage data
-                    json_file = next((f for f in file_list if f.endswith(".json")), None)
+                if artifact_content:
+                    # Extract the coverage JSON file from the zip
+                    try:
+                        with ZipFile(BytesIO(artifact_content)) as zip_file:
+                            file_list = zip_file.namelist()
+                            # Find a JSON file that contains coverage data
+                            json_file = next((f for f in file_list if f.endswith(".json")), None)
 
-                    if json_file:
-                        with zip_file.open(json_file) as coverage_file:
-                            coverage_data, total_data = parse_vitest_coverage_json(coverage_file)
+                            if json_file:
+                                with zip_file.open(json_file) as coverage_file:
+                                    coverage_data, total_data = parse_vitest_coverage_json(coverage_file)
 
-                            if coverage_data and total_data:
-                                # Display detailed coverage information
-                                display_coverage_details(
-                                    coverage_data,
-                                    total_data,
-                                    selected_row.get("html_report_url"),
-                                    selected_run_id,
-                                )
-                            else:
-                                st.error("Failed to parse coverage data from the artifact.")
-            except Exception as e:
-                st.error(f"Error extracting coverage data: {e}")
-        else:
-            st.error("Failed to download the coverage artifact.")
+                                    if coverage_data and total_data:
+                                        # Display detailed coverage information
+                                        display_coverage_details(
+                                            coverage_data,
+                                            total_data,
+                                            selected_row.get("html_report_url"),
+                                            selected_run_id,
+                                        )
+                                    else:
+                                        st.error("Failed to parse coverage data from the artifact.")
+                    except Exception as e:
+                        st.error(f"Error extracting coverage data: {e}")
+                else:
+                    st.error("Failed to download the coverage artifact.")
+            else:
+                st.warning("No coverage artifact found for this run.")
     else:
-        st.warning("No coverage artifact found for this run.")
-else:
-    st.info("Select a row from the table above to view detailed coverage information.")
+        st.info("Select a row from the table above to view detailed coverage information.")
+
+
+render_coverage_history_section(coverage_history_df)

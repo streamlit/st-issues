@@ -34,7 +34,7 @@ def filter_spec_prs(prs: list[dict]) -> list[dict]:
     return spec_prs
 
 
-@st.cache_data(ttl=600, refresh_mode="background")
+@st.cache_data(ttl=600, show_spinner="Fetching merged specs...", refresh_mode="background")
 def fetch_merged_specs() -> list[dict]:
     """Fetch list of merged spec folders from the specs directory on develop branch."""
     url = "https://api.github.com/repos/streamlit/streamlit/contents/specs"
@@ -75,7 +75,7 @@ def fetch_merged_spec_content(spec_path: str) -> tuple[str | None, str | None]:
     return fetch_repo_file_text_at_ref("streamlit/streamlit", spec_path, "develop")
 
 
-@st.cache_data(ttl=300, refresh_mode="background")
+@st.cache_data(ttl=300, show_spinner="Fetching PR files...", refresh_mode="background")
 def fetch_pr_files(pr_number: int) -> tuple[list[dict], str | None]:
     """Fetch files changed in a PR."""
     return fetch_pull_request_files_payload("streamlit/streamlit", pr_number)
@@ -485,7 +485,7 @@ def render_merged_specs() -> None:
 def main() -> None:
     title_row = st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center")
     with title_row:
-        st.title(":material/build: Spec renderer")
+        st.title("Spec renderer", icon=":material/build:")
         if st.button(":material/refresh: Refresh Data", type="tertiary"):
             get_all_github_prs.clear()
             fetch_pr_files.clear()

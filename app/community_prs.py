@@ -33,7 +33,7 @@ def get_merged_by_login(pr_number: int) -> str | None:
 
 title_row = st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center")
 with title_row:
-    st.title(":material/groups: Community PRs")
+    st.title("Community PRs", icon=":material/groups:")
     if st.button(":material/refresh: Refresh Data", type="tertiary"):
         get_all_github_prs.clear()
 
@@ -90,13 +90,13 @@ with st.expander("Filter authors", expanded=False):
     col1, col2, col3 = st.columns(3)
 
     with col1:
-        exclude_sfc = st.checkbox("Exclude sfc-gh-* authors", value=True)
+        exclude_sfc = st.toggle("Exclude sfc-gh-* authors", value=True)
 
     with col2:
-        exclude_bots = st.checkbox("Exclude bot authors", value=True)
+        exclude_bots = st.toggle("Exclude bot authors", value=True)
 
     with col3:
-        exclude_deleted = st.checkbox("Exclude deleted authors", value=True)
+        exclude_deleted = st.toggle("Exclude deleted authors", value=True)
 
     # Determine which authors are available and excluded by default
     excluded_authors = []
@@ -156,11 +156,11 @@ if all_change_types:
         default=all_change_types,
     )
 
-    include_no_type = st.checkbox(
+    include_no_type = st.toggle(
         "Include PRs without type",
         value=False,
-        help="Note that we introduced PR type labels in mid-2023, so issues before then "
-        "will only be included if you check this checkbox.",
+        help="Note that we introduced PR type labels in mid-2023, so PRs before then "
+        "will only be included if this toggle is enabled.",
     )
 
 # Filter PRs to include those with selected change types and optionally those without types
@@ -259,104 +259,110 @@ prs_option = ec.cartesian_chart(
 )
 prs_option["color"] = [pr_status_colors.get(series["name"], "#8B8E97") for series in prs_option["series"]]
 
-event_data = st.echarts_chart(
-    prs_option,
-    on_select="rerun",
-    key="community_prs_over_time",
-    alt=f"Community PRs opened per {time_grouping.lower()}, stacked by status",
-)
 
-# Show PRs for selected time period when a bar is clicked
-prs_source = prs_option["dataset"]["source"]
-selected_bar = next(
-    (group for group in event_data.selection.selected if 0 <= group["data_indices"][0] < len(prs_source)),
-    None,
-)
-if selected_bar:
-    selected_date = pd.to_datetime(prs_source.iloc[selected_bar["data_indices"][0]]["created_at"])
-    selected_status = selected_bar["series_name"]
+@st.fragment
+def render_community_prs_chart(prs_df_filtered: pd.DataFrame, chart_option: dict, grouping_label: str) -> None:
+    event_data = st.echarts_chart(
+        chart_option,
+        on_select="rerun",
+        key="community_prs_over_time",
+        alt=f"Community PRs opened per {grouping_label.lower()}, stacked by status",
+    )
 
-    # Filter PRs based on time grouping
-    if time_grouping == "Day":
-        selected_prs = df_filtered[df_filtered["created_at"].dt.date == selected_date.date()]
-    elif time_grouping == "Week":
-        # Convert to pandas Timestamp to handle timezone issues
-        week_start = pd.Timestamp(selected_date)
-        week_end = week_start + pd.Timedelta(days=6)
+    # Show PRs for selected time period when a bar is clicked
+    prs_source = chart_option["dataset"]["source"]
+    selected_bar = next(
+        (group for group in event_data.selection.selected if 0 <= group["data_indices"][0] < len(prs_source)),
+        None,
+    )
+    if selected_bar:
+        selected_date = pd.to_datetime(prs_source.iloc[selected_bar["data_indices"][0]]["created_at"])
+        selected_status = selected_bar["series_name"]
 
-        # Convert datetime to date for comparison to avoid timezone issues
-        selected_prs = df_filtered[
-            (df_filtered["created_at"].dt.date >= week_start.date())
-            & (df_filtered["created_at"].dt.date <= week_end.date())
-        ]
-    elif time_grouping == "Month":
-        month_start = pd.to_datetime(selected_date)
-        month_end = month_start + pd.offsets.MonthEnd(1)
-        selected_prs = df_filtered[
-            (df_filtered["created_at"].dt.year == month_start.year)
-            & (df_filtered["created_at"].dt.month == month_start.month)
-        ]
-    else:  # Year
-        selected_prs = df_filtered[df_filtered["created_at"].dt.year == selected_date.year]
+        # Filter PRs based on time grouping
+        if grouping_label == "Day":
+            selected_prs = prs_df_filtered[prs_df_filtered["created_at"].dt.date == selected_date.date()]
+        elif grouping_label == "Week":
+            # Convert to pandas Timestamp to handle timezone issues
+            week_start = pd.Timestamp(selected_date)
+            week_end = week_start + pd.Timedelta(days=6)
 
-    # Filter by status if a specific status bar was clicked
-    if selected_status:
-        selected_prs = selected_prs[selected_prs["status"] == selected_status]
-
-    # Create a dataframe with the required columns
-    if not selected_prs.empty:
-        prs_df = pd.DataFrame(
-            {
-                "Title": selected_prs["title"],
-                "Status": selected_prs["status"],
-                "Created on": selected_prs["created_at"].dt.date,
-                "Author": selected_prs["author"].apply(lambda x: f"https://github.com/{x}"),
-                "Change types": selected_prs["change_types"],
-                "Link": selected_prs["html_url"],
-            }
-        )
-
-        # Sort by created date in descending order
-        prs_df = prs_df.sort_values("Created on", ascending=False)
-
-        # Create appropriate header based on time grouping
-        if time_grouping == "Day":
-            header_text = f"##### PRs opened on {selected_date.strftime('%B %d, %Y')}"
-        elif time_grouping == "Week":
-            week_end = pd.Timestamp(selected_date) + pd.Timedelta(days=6)
-            header_text = (
-                f"##### PRs opened between {selected_date.strftime('%b %d')} and {week_end.strftime('%b %d, %Y')}"
-            )
-        elif time_grouping == "Month":
-            header_text = f"##### PRs opened in {selected_date.strftime('%B %Y')}"
+            # Convert datetime to date for comparison to avoid timezone issues
+            selected_prs = prs_df_filtered[
+                (prs_df_filtered["created_at"].dt.date >= week_start.date())
+                & (prs_df_filtered["created_at"].dt.date <= week_end.date())
+            ]
+        elif grouping_label == "Month":
+            month_start = pd.to_datetime(selected_date)
+            selected_prs = prs_df_filtered[
+                (prs_df_filtered["created_at"].dt.year == month_start.year)
+                & (prs_df_filtered["created_at"].dt.month == month_start.month)
+            ]
         else:  # Year
-            header_text = f"##### PRs opened in {selected_date.strftime('%Y')}"
+            selected_prs = prs_df_filtered[prs_df_filtered["created_at"].dt.year == selected_date.year]
 
+        # Filter by status if a specific status bar was clicked
         if selected_status:
-            header_text += f" ({selected_status})"
+            selected_prs = selected_prs[selected_prs["status"] == selected_status]
 
-        st.markdown(header_text)
-        st.dataframe(
-            prs_df,
-            column_config={
-                "Title": st.column_config.TextColumn(
-                    width="large",
-                ),
-                "Link": st.column_config.LinkColumn(
-                    display_text="pull/([0-9]+)",
-                ),
-                "Author": st.column_config.LinkColumn(
-                    display_text="github.com/([^/]+)",
-                    help="GitHub username",
-                ),
-                "Change types": st.column_config.ListColumn(
-                    width="medium",
-                ),
-            },
-            hide_index=True,
-        )
-    else:
-        st.info(f"No PRs found for the selected {time_grouping.lower()}.")
+        # Create a dataframe with the required columns
+        if not selected_prs.empty:
+            prs_df = pd.DataFrame(
+                {
+                    "Title": selected_prs["title"],
+                    "Status": selected_prs["status"],
+                    "Created on": selected_prs["created_at"].dt.date,
+                    "Author": selected_prs["author"].apply(lambda x: f"https://github.com/{x}"),
+                    "Change types": selected_prs["change_types"],
+                    "Link": selected_prs["html_url"],
+                }
+            )
+
+            # Sort by created date in descending order
+            prs_df = prs_df.sort_values("Created on", ascending=False)
+
+            # Create appropriate header based on time grouping
+            if grouping_label == "Day":
+                header_text = f"##### PRs opened on {selected_date.strftime('%B %d, %Y')}"
+            elif grouping_label == "Week":
+                week_end = pd.Timestamp(selected_date) + pd.Timedelta(days=6)
+                header_text = (
+                    f"##### PRs opened between {selected_date.strftime('%b %d')} and {week_end.strftime('%b %d, %Y')}"
+                )
+            elif grouping_label == "Month":
+                header_text = f"##### PRs opened in {selected_date.strftime('%B %Y')}"
+            else:  # Year
+                header_text = f"##### PRs opened in {selected_date.strftime('%Y')}"
+
+            if selected_status:
+                header_text += f" ({selected_status})"
+
+            st.markdown(header_text)
+            st.dataframe(
+                prs_df,
+                column_config={
+                    "Title": st.column_config.TextColumn(
+                        width="large",
+                    ),
+                    "Link": st.column_config.LinkColumn(
+                        display_text="pull/([0-9]+)",
+                    ),
+                    "Author": st.column_config.LinkColumn(
+                        display_text="github.com/([^/]+)",
+                        help="GitHub username",
+                    ),
+                    "Change types": st.column_config.ListColumn(
+                        width="medium",
+                    ),
+                },
+                hide_index=True,
+                alt="Community pull requests opened in the selected time period",
+            )
+        else:
+            st.info(f"No PRs found for the selected {grouping_label.lower()}.")
+
+
+render_community_prs_chart(df_filtered, prs_option, time_grouping)
 
 # Create metrics
 col1, col2, col3, col4 = st.columns(4)
@@ -514,6 +520,7 @@ st.dataframe(
         "Most common change": st.column_config.ListColumn(),
     },
     hide_index=True,
+    alt="Top 20 community pull request contributors with merge rate and velocity",
 )
 
 st.divider()
@@ -523,40 +530,39 @@ st.markdown("##### Top mergers")
 st.caption("Maintainers who merged the most community PRs based on the current filters.")
 
 
-merged_prs_only = df_filtered[df_filtered["status"] == "Merged"].copy()
+@st.fragment(parallel=True)
+def _render_top_mergers_body(merged_pr_numbers: list[int]) -> None:
+    if not merged_pr_numbers:
+        st.info("No merged PRs in the selected filters.")
+        return
 
-if merged_prs_only.empty:
-    st.info("No merged PRs in the selected filters.")
-else:
     with st.spinner("Fetching merger info for merged PRs..."):
-        merged_prs_only["merged_by_login"] = merged_prs_only["number"].apply(get_merged_by_login)
+        merged_by_logins = [login for number in merged_pr_numbers if (login := get_merged_by_login(number))]
 
-    # Drop PRs where merger info is unavailable
-    merged_prs_only = merged_prs_only.dropna(subset=["merged_by_login"])
-
-    if merged_prs_only.empty:
+    if not merged_by_logins:
         st.info("No merger information available for the selected PRs.")
-    else:
-        # Aggregate counts and average time-to-merge per merger
-        merger_counts = merged_prs_only.groupby("merged_by_login").size().reset_index(name="Merged PRs")
+        return
 
-        top_mergers_df = merger_counts.rename(columns={"merged_by_login": "Merger"})
+    merger_counts = pd.Series(merged_by_logins).value_counts().reset_index()
+    merger_counts.columns = ["Merger", "Merged PRs"]
+    merger_counts["Merger"] = merger_counts["Merger"].apply(lambda x: f"https://github.com/{x}")
+    top_mergers_df = merger_counts.head(50)
 
-        # Add GitHub profile URL for display
-        top_mergers_df["Merger"] = top_mergers_df["Merger"].apply(lambda x: f"https://github.com/{x}")
+    st.dataframe(
+        top_mergers_df,
+        column_config={
+            "Merger": st.column_config.LinkColumn(
+                display_text="github.com/([^/]+)",
+            ),
+            "Merged PRs": st.column_config.NumberColumn(
+                format="%d",
+            ),
+        },
+        hide_index=True,
+        alt="Maintainers who merged the most community pull requests",
+    )
 
-        # Sort and limit
-        top_mergers_df = top_mergers_df.sort_values("Merged PRs", ascending=False).head(50)
 
-        st.dataframe(
-            top_mergers_df,
-            column_config={
-                "Merger": st.column_config.LinkColumn(
-                    display_text="github.com/([^/]+)",
-                ),
-                "Merged PRs": st.column_config.NumberColumn(
-                    format="%d",
-                ),
-            },
-            hide_index=True,
-        )
+merged_pr_numbers = [int(number) for number in df_filtered.loc[df_filtered["status"] == "Merged", "number"].tolist()]
+with st.skeleton(height=360):
+    _render_top_mergers_body(merged_pr_numbers)

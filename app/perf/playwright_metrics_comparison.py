@@ -16,7 +16,9 @@ st.set_page_config(page_title=TITLE)
 st.header(TITLE)
 
 
-@st.cache_data(ttl=60 * 60 * 12, refresh_mode="background")
+@st.cache_data(
+    ttl=60 * 60 * 12, max_entries=16, show_spinner="Comparing Playwright metrics...", refresh_mode="background"
+)
 def get_metrics_data(all_phases: list, file_1_calculations: dict, file_2_calculations: dict) -> pd.DataFrame:
     # Create a DataFrame for the metrics
     metrics_data: dict[str, list] = {
@@ -99,7 +101,10 @@ metrics_data = get_metrics_data(list(all_phases), file_1_calculations, file_2_ca
 data_view = st.segmented_control("Comparison View", ["Breakdown", "Table"], default="Breakdown")
 
 if data_view == "Table":
-    st.dataframe(pd.DataFrame(metrics_data))
+    st.dataframe(
+        pd.DataFrame(metrics_data),
+        alt="Comparison of Playwright phase durations and counts between Run 1 and Run 2",
+    )
 
 if data_view == "Breakdown":
     total_duration_run1 = round(
