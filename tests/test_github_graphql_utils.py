@@ -213,3 +213,74 @@ def test_fetch_merged_pr_metrics_keeps_partial_pages_on_later_failure(
     assert isinstance(df, pd.DataFrame)
     assert list(df["pr_number"]) == [1]
     assert calls["count"] == 2
+
+
+def _make_pr_node(pr_number: int, author: dict[str, Any] | None) -> dict[str, Any]:
+    return {
+        "number": pr_number,
+        "url": f"https://github.com/streamlit/streamlit/pull/{pr_number}",
+        "title": f"PR {pr_number}",
+        "isDraft": False,
+        "createdAt": "2026-01-01T00:00:00Z",
+        "mergedAt": "2026-01-02T00:00:00Z",
+        "updatedAt": "2026-01-02T00:00:00Z",
+        "mergedBy": {"login": "lukasmasuch"},
+        "additions": 1,
+        "deletions": 0,
+        "changedFiles": 1,
+        "author": author,
+        "comments": {"totalCount": 0},
+        "reviews": {"nodes": []},
+        "closingIssuesReferences": {"nodes": []},
+        "labels": {"nodes": []},
+    }
+
+
+@pytest.mark.parametrize(
+    ("author", "expected_from_bot"),
+    [
+        (None, False),
+        ({"__typename": "Mannequin"}, False),
+        ({"__typename": "User", "login": ""}, False),
+        ({"__typename": "User", "login": "octocat"}, False),
+        ({"__typename": "Bot", "login": "dependabot"}, True),
+        ({"__typename": "User", "login": "custom-app[bot]"}, True),
+    ],
+)
+def test_extract_pr_metrics_from_bot_is_always_bool(
+    author: dict[str, Any] | None,
+    expected_from_bot: bool,
+) -> None:
+    record = gql._extract_pr_metrics(_make_pr_node(1, author), [], False, set())
+
+    assert record is not None
+    assert type(record["from_bot"]) is bool
+    assert record["from_bot"] is expected_from_bot
+
+
+def test_fetch_merged_pr_metrics_handles_deleted_author_without_invert_error(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    gql.fetch_merged_pr_metrics.clear()
+
+    def fake_graphql(_query: str, _variables: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
+        return {
+            "repository": {
+                "pullRequests": {
+                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+                    "edges": [
+                        {"node": _make_pr_node(1, {"__typename": "User", "login": "octocat"})},
+                        {"node": _make_pr_node(2, {"__typename": "Bot", "login": "dependabot"})},
+                        {"node": _make_pr_node(3, None)},
+                    ],
+                }
+            }
+        }
+
+    monkeypatch.setattr(gql, "_run_graphql_query", fake_graphql)
+
+    df = gql.fetch_merged_pr_metrics()
+
+    assert df["from_bot"].dtype == bool
+    non_bot_df = df[~df["from_bot"]]
+    assert list(non_bot_df["pr_number"]) == [1, 3]

@@ -473,9 +473,9 @@ def _extract_pr_metrics(
         "url": pr_node.get("url"),
         "title": pr_node.get("title"),
         "author": author_login,
-        "from_bot": author_typename == "Bot" or (author_login and author_login.endswith("[bot]")),
+        "from_bot": author_typename == "Bot" or bool(author_login and author_login.endswith("[bot]")),
         "merged_by": (pr_node.get("mergedBy") or {}).get("login"),
-        "is_draft": pr_node.get("isDraft", False),
+        "is_draft": bool(pr_node.get("isDraft")),
         "open_date": created_at,
         "merge_date": merged_at,
         "updated_at": updated_at,
@@ -683,5 +683,7 @@ def fetch_merged_pr_metrics(
         df["open_date"] = pd.to_datetime(df["open_date"], utc=True)
     if "merge_date" in df.columns:
         df["merge_date"] = pd.to_datetime(df["merge_date"], utc=True)
+    if "from_bot" in df.columns:
+        df["from_bot"] = df["from_bot"].fillna(False).astype(bool)
 
     return df

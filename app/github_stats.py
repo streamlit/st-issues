@@ -570,8 +570,8 @@ except Exception as ex:
         st.rerun()
     st.stop()
 
-if exclude_bot_prs:
-    merged_prs_df = merged_prs_df[~merged_prs_df["from_bot"]]
+if exclude_bot_prs and not merged_prs_df.empty:
+    merged_prs_df = merged_prs_df[~merged_prs_df["from_bot"].fillna(False).astype(bool)]
 
 if not merged_prs_df.empty:
     merged_prs_df = merged_prs_df.assign(
@@ -789,7 +789,7 @@ if selected_metrics == "Contribution Metrics":
         # Filter for community PRs
         community_prs_df = merged_prs_df[~merged_prs_df["author"].isin(STREAMLIT_TEAM_MEMBERS)].copy()
         # Always exclude bot PRs
-        community_prs_df = community_prs_df[~community_prs_df["from_bot"]]
+        community_prs_df = community_prs_df[~community_prs_df["from_bot"].fillna(False).astype(bool)]
 
         st.caption(
             f"GitHub users who have reviewed the most pull requests on `streamlit/streamlit` merged into `develop` {period_label} that were authored by community members. "
