@@ -29,8 +29,6 @@ def get_help_text(metric_name: str) -> str:
             "Total duration (ms) indicates the total summed duration in milliseconds these events took during the test."
         )
 
-    doc_parts.append(
-        "See [Interpreting Playwright Performance Metrics](playwright_interpreting_results) for more information."
-    )
+    doc_parts.append("See the **Interpret metrics** tab for more information.")
 
     return "\n\n".join(doc_parts)

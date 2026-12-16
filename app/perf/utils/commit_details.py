@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import streamlit as st
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
 
 SELECTION_SHA_KEY = "perf_selected_commit_sha"
 SELECTION_PAGE_KEY = "perf_selected_commit_page"
 PER_CHART_SELECTION_PREFIX = "perf_selected_commit_chart_"
 DEFAULT_COMMIT_URL_PREFIX = "https://github.com/streamlit/streamlit/commit/"
+DEFAULT_COMPARE_URL_PREFIX = "https://github.com/streamlit/streamlit/compare/"
 
 
 def update_selected_commit(shas: list[str], selection_key: str | None = None) -> None:
@@ -55,13 +61,41 @@ def reset_selection_on_page_change(page_key: str) -> None:
     st.session_state[SELECTION_PAGE_KEY] = page_key
 
 
-def render_selected_commit_sidebar() -> None:
-    st.sidebar.subheader("Selected commit")
+def render_selected_commit_sidebar(
+    *,
+    ordered_commits: Sequence[str] | None = None,
+    timestamps_by_sha: Mapping[str, str] | None = None,
+) -> None:
+    st.sidebar.subheader("Selected commit", icon=":material/commit:")
 
     selected_sha = st.session_state.get(SELECTION_SHA_KEY)
     if not selected_sha:
-        st.sidebar.caption("Click a datapoint to view the commit SHA.")
+        st.sidebar.caption("Click any datapoint in a chart to inspect its commit and diff.")
         return
 
-    st.sidebar.write(f"Short SHA: `{selected_sha[:7]}`")
-    st.sidebar.markdown(f"[Open commit]({DEFAULT_COMMIT_URL_PREFIX}{selected_sha})")
+    with st.sidebar.container(border=True):
+        st.markdown(f"**`{selected_sha[:7]}`**")
+        if timestamps_by_sha and selected_sha in timestamps_by_sha:
+            st.caption(timestamps_by_sha[selected_sha])
+
+        st.link_button(
+            "Open commit",
+            f"{DEFAULT_COMMIT_URL_PREFIX}{selected_sha}",
+            icon=":material/open_in_new:",
+            width="stretch",
+        )
+
+        if ordered_commits and selected_sha in ordered_commits:
+            idx = list(ordered_commits).index(selected_sha)
+            if idx > 0:
+                previous_sha = ordered_commits[idx - 1]
+                st.link_button(
+                    f"Diff vs `{previous_sha[:7]}`",
+                    f"{DEFAULT_COMPARE_URL_PREFIX}{previous_sha}...{selected_sha}",
+                    icon=":material/compare_arrows:",
+                    width="stretch",
+                )
+
+        if st.button("Clear selection", icon=":material/close:", type="tertiary", width="stretch"):
+            st.session_state.pop(SELECTION_SHA_KEY, None)
+            st.rerun()
