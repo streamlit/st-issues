@@ -211,6 +211,7 @@ if selected_issue:
             st.info(
                 f"This reproduction is loaded from the "
                 f"[agent wiki]({wiki_repro['folder_url']}) and has not been reviewed. "
+                f"Read the source code below, then select **Run this reproduction** to run it. "
                 f"[Open `repro_app.py` in the wiki explorer]"
                 f"({build_wiki_explorer_url(wiki_repro['repro_app_path'])}).{verify_suffix}",
                 icon=":material/menu_book:",
@@ -247,6 +248,11 @@ In case the app embedded below is not running, you can deploy it yourself [here]
         elif source_code is not None:
             # Run the issue script
             exec(source_code)  # ruff:ignore[exec]
-    elif source_code is not None:
-        # Run the reproduction app loaded from the agent wiki.
+    elif source_code is not None and st.checkbox(
+        "Run this reproduction",
+        key=f"run_wiki_repro_{selected_issue}",
+        help="The reproduction runs inside this app, so read its source code first.",
+    ):
+        # Agent wiki reproductions aren't reviewed, so they only run after the
+        # viewer opts in instead of on page load.
         exec(source_code)  # ruff:ignore[exec]
