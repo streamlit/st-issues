@@ -47,7 +47,7 @@ default-groups = ["dev"]
 [dependency-groups]
 dev = [
   "pytest>=9.0.2",
-  "ruff==0.17.7",
+  "ruff==0.17.8",
   "ty==1.4.0",
   "mypy==2.5.0",
   "watchdog",
