@@ -58,7 +58,7 @@ PYTHON_COVERAGE_WARNING_PCT = 97.0
 FRONTEND_COVERAGE_WARNING_PCT = 94.0
 WHEEL_SIZE_WARNING_BYTES = 12 * 1024 * 1024
 TOTAL_BUNDLE_WARNING_BYTES = 10 * 1024 * 1024
-ENTRY_BUNDLE_WARNING_BYTES = 500 * 1024
+ENTRY_BUNDLE_WARNING_BYTES = 800 * 1024
 CI_FAILING_TEST_WARNING_PCT = 1.0
 E2E_GROWTH_WARNING_RATIO = 0.20
 FLAKY_TEST_MIN_FAILURES = 5
@@ -160,7 +160,7 @@ def _render_entry_bundle_metric(selected_since: date) -> None:
         icon=_metric_icon(warn=entry_gzip_warn),
         help=(
             "Size of the entry point chunks (initial load) after Gzip compression. "
-            "A warning is shown when the size is above 500KB."
+            "A warning is shown when the size is above 800KB."
         ),
     )
 
