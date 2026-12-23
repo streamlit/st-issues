@@ -49,7 +49,7 @@ dev = [
   "pytest>=9.0.2",
   "ruff==0.17.7",
   "ty==1.4.0",
-  "mypy==2.4.1",
+  "mypy==2.5.0",
   "watchdog",
   "pandas-stubs",
   "pre-commit>=4.6.2",
