@@ -69,11 +69,12 @@ page = st.navigation(
             ),
             st.Page(
                 "./app/ai_workflow_usage.py",
-                title="AI workflow usage",
+                title="AI automation",
                 icon=":material/smart_toy:",
+                url_path="ai_workflow_usage",
                 help=(
-                    "Monitor GitHub Actions AI workflow runs, outcomes, success rates, and durations "
-                    "across automated triage and coding workflows."
+                    "Overview of Streamlit's AI automation efforts: all GitHub Actions AI workflows, "
+                    "outcomes, runtimes, and PRs merged into develop based on AI approval."
                 ),
             ),
         ],
