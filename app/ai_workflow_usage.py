@@ -101,6 +101,15 @@ def _format_duration(seconds: Any) -> str:
     return f"{secs}s"
 
 
+def _as_timedelta(seconds: Any) -> pd.Timedelta | Any:
+    if seconds is None or pd.isna(seconds):
+        return pd.NaT
+    duration = float(seconds)
+    if duration < 0:
+        return pd.NaT
+    return pd.Timedelta(seconds=round(duration))
+
+
 def _signed_duration_delta(current: Any, previous: Any) -> str | None:
     if current is None or previous is None or pd.isna(current) or pd.isna(previous):
         return None
@@ -869,8 +878,8 @@ for spec in WORKFLOW_SPECS:
             "succeeded": wf_succeeded,
             "failed": wf_failed,
             "success_rate": wf_rate,
-            "median_runtime": _format_duration(wf_median),
-            "avg_runtime": _format_duration(wf_avg),
+            "median_runtime": _as_timedelta(wf_median),
+            "avg_runtime": _as_timedelta(wf_avg),
             "trend": wf_trend,
             "trigger": spec.primary_trigger,
             "actions_url": WORKFLOW_ACTION_URLS[spec.label],
@@ -878,6 +887,8 @@ for spec in WORKFLOW_SPECS:
     )
 
 scorecard_df = pd.DataFrame(scorecard_rows).sort_values(["runs", "workflow"], ascending=[False, True])
+scorecard_df["median_runtime"] = pd.to_timedelta(scorecard_df["median_runtime"])
+scorecard_df["avg_runtime"] = pd.to_timedelta(scorecard_df["avg_runtime"])
 st.dataframe(
     scorecard_df,
     column_config={
@@ -892,8 +903,8 @@ st.dataframe(
             max_value=100,
             format="%.0f%%",
         ),
-        "median_runtime": st.column_config.TextColumn("Median runtime"),
-        "avg_runtime": st.column_config.TextColumn("Avg runtime"),
+        "median_runtime": st.column_config.NumberColumn("Median runtime", format="localized"),
+        "avg_runtime": st.column_config.NumberColumn("Avg runtime", format="localized"),
         "trend": st.column_config.LineChartColumn(
             f"Runs ({len(sparkline_days)}d)",
             y_min=0,
@@ -1134,7 +1145,10 @@ def render_charts_and_recent_runs() -> None:
         st.markdown("##### Recent runs")
 
     detail_view = detail_df.sort_values("created_at", ascending=False).head(200).copy()
-    detail_view["Duration"] = detail_view["duration_seconds"].map(_format_duration)
+    detail_view["Duration"] = pd.to_timedelta(
+        detail_view["duration_seconds"].where(detail_view["duration_seconds"] >= 0).round(),
+        unit="s",
+    )
     detail_view["Started"] = detail_view["created_at"]
 
     st.dataframe(
@@ -1160,7 +1174,7 @@ def render_charts_and_recent_runs() -> None:
             "display_title": st.column_config.TextColumn("Title", width="large"),
             "trigger": st.column_config.TextColumn("Trigger"),
             "actor": st.column_config.TextColumn("Triggered by"),
-            "Duration": st.column_config.TextColumn("Duration"),
+            "Duration": st.column_config.NumberColumn("Duration", format="localized"),
             "target_url": st.column_config.LinkColumn("PR", display_text="Open PR"),
             "run_url": st.column_config.LinkColumn("Run", display_text=":material/open_in_new:"),
         },
