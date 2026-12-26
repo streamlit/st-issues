@@ -16,6 +16,8 @@ from app.utils.interrupt_data import (
     DEVELOP_COMMIT_WINDOW,
     DOCS_RELEASE_NOTES_URL,
     GITHUB_MILESTONES_URL,
+    GITHUB_RELEASES_URL,
+    GITHUB_TAGS_URL,
     JS_UNIT_TESTS_JOB,
     MONITORED_INTERRUPT_REPOS,
     PYPI_STREAMLIT_PROJECT_URL,
@@ -23,6 +25,8 @@ from app.utils.interrupt_data import (
     RELEASE_PROCESS_CDN_SECTION_URL,
     RELEASE_PROCESS_CLOSEOUT_SECTION_URL,
     RELEASE_PROCESS_DOCS_SECTION_URL,
+    RELEASE_PROCESS_PUBLISH_SECTION_URL,
+    RELEASE_PROCESS_TAG_SECTION_URL,
     RELEASE_PROCESS_URL,
     build_interrupt_action_items,
     build_release_checks_table,
@@ -36,6 +40,7 @@ from app.utils.interrupt_data import (
     get_docs_release_status,
     get_flaky_tests,
     get_frontend_test_coverage_metrics,
+    get_github_release_status,
     get_monitored_repo_open_prs,
     get_nightly_run_metrics,
     get_playwright_e2e_resource_metrics,
@@ -737,14 +742,70 @@ def render_anaconda_release_status() -> None:
 
 
 @st.fragment(parallel=True)
+def render_github_release_status() -> None:
+    """Warn Interrupt when the GitHub tag or release for the latest PyPI version is missing."""
+    status = get_github_release_status()
+    pypi_version = status["pypi_version"]
+    tag_name = status["tag_name"] or pypi_version
+    fetch_error = status["error"]
+    if fetch_error and not status["is_missing"]:
+        version_context = f" for **{pypi_version}**" if pypi_version else ""
+        st.warning(
+            f"Could not check the GitHub tag and release{version_context}. {fetch_error}",
+            icon=":material/warning:",
+        )
+        return
+    if not status["is_missing"]:
+        return
+
+    tag_missing = not status["tag_exists"] and status["tag_error"] is None
+    release_missing = not status["release_exists"] and status["release_error"] is None
+    missing_items: list[str] = []
+    if tag_missing:
+        missing_items.append(
+            f"- **GitHub tag** `{tag_name}` not found ([tags]({GITHUB_TAGS_URL}), "
+            f"[process]({RELEASE_PROCESS_TAG_SECTION_URL}))"
+        )
+    if release_missing:
+        missing_items.append(
+            f"- **GitHub release** `{tag_name}` not published ([releases]({GITHUB_RELEASES_URL}), "
+            f"[process]({RELEASE_PROCESS_PUBLISH_SECTION_URL}))"
+        )
+
+    if tag_missing and release_missing:
+        title = "GitHub tag and release are missing"
+        subject = "GitHub tag and GitHub release are"
+    elif tag_missing:
+        title = "GitHub tag is missing"
+        subject = "GitHub tag is"
+    else:
+        title = "GitHub release is missing"
+        subject = "GitHub release is"
+
+    st.error(
+        f"[PyPI]({PYPI_STREAMLIT_PROJECT_URL}) has **{pypi_version}**, but the matching "
+        f"{subject} missing:\n\n" + "\n".join(missing_items),
+        icon=":material/error:",
+        title=title,
+    )
+    if fetch_error:
+        st.warning(
+            f"Some GitHub tag/release checks could not be completed. {fetch_error}",
+            icon=":material/warning:",
+        )
+
+
+@st.fragment(parallel=True)
 def _render_release_checks_table_body() -> None:
+    github_release_status = get_github_release_status()
     docs_status = get_docs_release_status()
     milestone_status = get_pypi_milestone_status()
     cdn_status = get_snowflake_cdn_status()
     anaconda_status = get_anaconda_release_status()
 
     pypi_version = (
-        docs_status["pypi_version"]
+        github_release_status["pypi_version"]
+        or docs_status["pypi_version"]
         or milestone_status["pypi_version"]
         or cdn_status["pypi_version"]
         or anaconda_status["pypi_version"]
@@ -753,6 +814,7 @@ def _render_release_checks_table_body() -> None:
         st.caption(f"Post-release verification for [Streamlit {pypi_version} on PyPI]({PYPI_STREAMLIT_PROJECT_URL}).")
 
     checks_df = build_release_checks_table(
+        github_release_status=github_release_status,
         docs_status=docs_status,
         milestone_status=milestone_status,
         cdn_status=cdn_status,
@@ -770,11 +832,12 @@ def render_release_checks_table() -> None:
     st.subheader(
         "Latest release checks",
         help=(
-            "Verifies that the latest Streamlit release on PyPI is synced across documentation, "
-            "GitHub milestones, Snowflake preprod and production CDNs, and the Anaconda channel."
+            "Verifies that the latest Streamlit release on PyPI is synced across GitHub tags, "
+            "GitHub releases, GitHub milestones, documentation, Snowflake preprod and production "
+            "CDNs, and the Anaconda channel."
         ),
     )
-    with st.skeleton(height=240):
+    with st.skeleton(height=300):
         _render_release_checks_table_body()
 
 
@@ -1220,6 +1283,7 @@ with st.expander("Helpful processes", icon=":material/menu_book:"):
     """)
 
 st.header("Action required", icon=":material/checklist:")
+render_github_release_status()
 render_docs_release_mismatch()
 render_open_pypi_milestone()
 render_snowflake_cdn_status()

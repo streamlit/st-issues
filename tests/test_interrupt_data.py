@@ -626,8 +626,129 @@ def test_get_anaconda_release_status_fetch_error(monkeypatch: pytest.MonkeyPatch
     }
 
 
+def test_fetch_github_tag_exists_handles_exact_list_and_404(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        interrupt_data,
+        "_request_json",
+        lambda *_args, **_kwargs: ({"ref": "refs/tags/1.69.0"}, None, 200),
+    )
+    assert interrupt_data._fetch_github_tag_exists("1.69.0") == (True, None)
+
+    # GitHub returns a list when the tag only matches as a prefix of another tag.
+    monkeypatch.setattr(
+        interrupt_data,
+        "_request_json",
+        lambda *_args, **_kwargs: ([{"ref": "refs/tags/1.69.0-rc1"}], None, 200),
+    )
+    assert interrupt_data._fetch_github_tag_exists("1.69.0") == (False, None)
+
+    monkeypatch.setattr(
+        interrupt_data,
+        "_request_json",
+        lambda *_args, **_kwargs: ({"message": "Not Found"}, None, 404),
+    )
+    assert interrupt_data._fetch_github_tag_exists("1.69.0") == (False, None)
+
+    monkeypatch.setattr(
+        interrupt_data,
+        "_request_json",
+        lambda *_args, **_kwargs: (None, "HTTP 500", 500),
+    )
+    assert interrupt_data._fetch_github_tag_exists("1.69.0") == (False, "HTTP 500")
+
+
+def test_fetch_github_release_info_handles_published_draft_and_404(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        interrupt_data,
+        "_request_json",
+        lambda *_args, **_kwargs: (
+            {"html_url": "https://github.com/streamlit/streamlit/releases/tag/1.69.0", "draft": False},
+            None,
+            200,
+        ),
+    )
+    assert interrupt_data._fetch_github_release_info("1.69.0") == (
+        True,
+        "https://github.com/streamlit/streamlit/releases/tag/1.69.0",
+        None,
+    )
+
+    monkeypatch.setattr(
+        interrupt_data,
+        "_request_json",
+        lambda *_args, **_kwargs: ({"html_url": "https://example", "draft": True}, None, 200),
+    )
+    assert interrupt_data._fetch_github_release_info("1.69.0") == (False, None, None)
+
+    monkeypatch.setattr(
+        interrupt_data,
+        "_request_json",
+        lambda *_args, **_kwargs: ({"message": "Not Found"}, None, 404),
+    )
+    assert interrupt_data._fetch_github_release_info("1.69.0") == (False, None, None)
+
+
+def test_get_github_release_status_both_present(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(interrupt_data, "_fetch_pypi_streamlit_version", lambda: ("1.69.0", None))
+    monkeypatch.setattr(interrupt_data, "_fetch_github_tag_exists", lambda _tag: (True, None))
+    monkeypatch.setattr(
+        interrupt_data,
+        "_fetch_github_release_info",
+        lambda tag: (True, f"https://github.com/streamlit/streamlit/releases/tag/{tag}", None),
+    )
+    interrupt_data.get_github_release_status.clear()
+
+    status = interrupt_data.get_github_release_status()
+
+    assert status["pypi_version"] == "1.69.0"
+    assert status["tag_name"] == "1.69.0"
+    assert status["tag_exists"] is True
+    assert status["release_exists"] is True
+    assert status["is_missing"] is False
+    assert status["error"] is None
+
+
+def test_get_github_release_status_missing_release(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(interrupt_data, "_fetch_pypi_streamlit_version", lambda: ("1.70.0", None))
+    monkeypatch.setattr(interrupt_data, "_fetch_github_tag_exists", lambda _tag: (True, None))
+    monkeypatch.setattr(interrupt_data, "_fetch_github_release_info", lambda _tag: (False, None, None))
+    interrupt_data.get_github_release_status.clear()
+
+    status = interrupt_data.get_github_release_status()
+
+    assert status["tag_exists"] is True
+    assert status["release_exists"] is False
+    assert status["is_missing"] is True
+    assert status["error"] is None
+
+
+def test_get_github_release_status_fetch_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(interrupt_data, "_fetch_pypi_streamlit_version", lambda: ("1.70.0", None))
+    monkeypatch.setattr(interrupt_data, "_fetch_github_tag_exists", lambda _tag: (False, "GitHub API error"))
+    monkeypatch.setattr(interrupt_data, "_fetch_github_release_info", lambda _tag: (False, None, "GitHub API error"))
+    interrupt_data.get_github_release_status.clear()
+
+    status = interrupt_data.get_github_release_status()
+
+    assert status["is_missing"] is False
+    assert status["error"] is not None
+    assert "GitHub API error" in status["error"]
+
+
 def test_build_release_checks_table_all_passing() -> None:
     table = interrupt_data.build_release_checks_table(
+        github_release_status={
+            "pypi_version": "1.69.0",
+            "tag_name": "1.69.0",
+            "tag_url": "https://github.com/streamlit/streamlit/tree/1.69.0",
+            "tag_exists": True,
+            "tag_error": None,
+            "release_exists": True,
+            "release_url": "https://github.com/streamlit/streamlit/releases/tag/1.69.0",
+            "release_error": None,
+            "is_missing": False,
+            "error": None,
+        },
         docs_status={"pypi_version": "1.69.0", "docs_version": "1.69.0", "error": None, "is_outdated": False},
         milestone_status={
             "pypi_version": "1.69.0",
@@ -653,8 +774,10 @@ def test_build_release_checks_table_all_passing() -> None:
     )
 
     assert list(table["Check"]) == [
-        "Docs release notes",
+        "GitHub tag",
+        "GitHub release",
         "GitHub milestone",
+        "Docs release notes",
         "Snowflake CDN (preprod)",
         "Snowflake CDN (production)",
         "Anaconda channel",
@@ -664,6 +787,18 @@ def test_build_release_checks_table_all_passing() -> None:
 
 def test_build_release_checks_table_failures_and_errors() -> None:
     table = interrupt_data.build_release_checks_table(
+        github_release_status={
+            "pypi_version": "1.70.0",
+            "tag_name": "1.70.0",
+            "tag_url": "https://github.com/streamlit/streamlit/tree/1.70.0",
+            "tag_exists": False,
+            "tag_error": None,
+            "release_exists": False,
+            "release_url": "https://github.com/streamlit/streamlit/releases/tag/1.70.0",
+            "release_error": None,
+            "is_missing": True,
+            "error": None,
+        },
         docs_status={"pypi_version": "1.70.0", "docs_version": "1.69.0", "error": None, "is_outdated": True},
         milestone_status={
             "pypi_version": "1.70.0",
@@ -697,6 +832,8 @@ def test_build_release_checks_table_failures_and_errors() -> None:
     )
 
     by_check = table.set_index("Check").to_dict(orient="index")
+    assert by_check["GitHub tag"]["Status"] == ":red-badge[:material/close: Missing]"
+    assert by_check["GitHub release"]["Status"] == ":red-badge[:material/close: Missing]"
     assert by_check["Docs release notes"]["Status"] == ":red-badge[:material/close: Behind]"
     assert by_check["GitHub milestone"]["Status"] == ":red-badge[:material/close: Open]"
     assert "2 open issues" in by_check["GitHub milestone"]["Details"]
@@ -1393,6 +1530,7 @@ def test_clear_interrupt_caches_clears_page_and_nested_helpers(monkeypatch: pyte
         "get_flaky_tests",
         "build_interrupt_action_items",
         "get_docs_release_status",
+        "get_github_release_status",
         "get_pypi_milestone_status",
         "get_snowflake_cdn_status",
         "get_anaconda_release_status",

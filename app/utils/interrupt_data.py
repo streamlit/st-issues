@@ -47,7 +47,9 @@ ANACONDA_STREAMLIT_API_URL = "https://api.anaconda.org/package/anaconda/streamli
 ANACONDA_STREAMLIT_OVERVIEW_URL = "https://anaconda.org/channels/anaconda/packages/streamlit/overview"
 DOCS_RELEASE_NOTES_URL = "https://docs.streamlit.io/develop/quick-reference/release-notes"
 RELEASE_PROCESS_URL = "https://github.com/streamlit/streamlit/blob/develop/wiki/release-process.md"
+RELEASE_PROCESS_TAG_SECTION_URL = f"{RELEASE_PROCESS_URL}#4-create-the-tag-and-merge-back-pr"
 RELEASE_PROCESS_CDN_SECTION_URL = f"{RELEASE_PROCESS_URL}#5-deploy-static-assets-for-sis-streamlit-in-snowflake"
+RELEASE_PROCESS_PUBLISH_SECTION_URL = f"{RELEASE_PROCESS_URL}#6-build-and-publish"
 RELEASE_PROCESS_DOCS_SECTION_URL = f"{RELEASE_PROCESS_URL}#7-update-the-documentation"
 RELEASE_PROCESS_CLOSEOUT_SECTION_URL = f"{RELEASE_PROCESS_URL}#8-verify-and-close-out"
 SNOWFLAKE_CDN_HOSTS: tuple[tuple[str, str], ...] = (
@@ -59,6 +61,8 @@ SNOWFLAKE_CDN_ASSET_PATHS: tuple[tuple[str, str], ...] = (
     ("static/js/index.js", "javascript"),
 )
 GITHUB_MILESTONES_URL = f"https://github.com/{STREAMLIT_REPO}/milestones"
+GITHUB_TAGS_URL = f"https://github.com/{STREAMLIT_REPO}/tags"
+GITHUB_RELEASES_URL = f"https://github.com/{STREAMLIT_REPO}/releases"
 _HTTP_USER_AGENT = "st-issues-interrupt/1.0 (+https://github.com/streamlit/st-issues)"
 _DOCS_LATEST_HEADING_RE = re.compile(r"Version\s+(\d+\.\d+\.\d+)\s*\(\s*latest\s*\)", re.IGNORECASE)
 _DOCS_LATEST_VERSION_JSON_RE = re.compile(r'"LATEST_VERSION"\s*:\s*"(\d+\.\d+\.\d+)"')
@@ -561,8 +565,85 @@ def get_anaconda_release_status() -> dict[str, str | bool | None]:
     }
 
 
+def _fetch_github_tag_exists(tag: str) -> tuple[bool, str | None]:
+    """Return ``(exists, error)`` for an exact Git tag in ``streamlit/streamlit``."""
+    payload, error, status = _request_json(
+        f"https://api.github.com/repos/{STREAMLIT_REPO}/git/ref/tags/{tag}",
+        expected_statuses={200, 404},
+    )
+    if status == 404:
+        return False, None
+    if error:
+        return False, error
+    expected_ref = f"refs/tags/{tag}"
+    if isinstance(payload, dict):
+        return payload.get("ref") == expected_ref, None
+    if isinstance(payload, list):
+        return any(isinstance(item, dict) and item.get("ref") == expected_ref for item in payload), None
+    return False, "Unexpected GitHub tag ref payload."
+
+
+def _fetch_github_release_info(tag: str) -> tuple[bool, str | None, str | None]:
+    """Return ``(exists, release_url, error)`` for a published GitHub release."""
+    payload, error, status = _request_json(
+        f"https://api.github.com/repos/{STREAMLIT_REPO}/releases/tags/{tag}",
+        expected_statuses={200, 404},
+    )
+    if status == 404:
+        return False, None, None
+    if error:
+        return False, None, error
+    if not isinstance(payload, dict):
+        return False, None, "Unexpected GitHub release payload."
+    if payload.get("draft"):
+        return False, None, None
+    html_url = payload.get("html_url")
+    release_url = html_url if isinstance(html_url, str) and html_url else f"{GITHUB_RELEASES_URL}/tag/{tag}"
+    return True, release_url, None
+
+
+@st.cache_data(ttl=60 * 10, max_entries=8, show_spinner=False, refresh_mode="background")
+def get_github_release_status() -> dict[str, Any]:
+    """Check whether the GitHub tag and published GitHub release exist for the latest PyPI version."""
+    pypi_version, pypi_error = _fetch_pypi_streamlit_version()
+    if pypi_error or not pypi_version:
+        return {
+            "pypi_version": pypi_version,
+            "tag_name": None,
+            "tag_url": None,
+            "tag_exists": False,
+            "tag_error": pypi_error,
+            "release_exists": False,
+            "release_url": None,
+            "release_error": pypi_error,
+            "is_missing": False,
+            "error": pypi_error,
+        }
+
+    tag_name = pypi_version.strip().lstrip("v")
+    tag_exists, tag_error = _fetch_github_tag_exists(tag_name)
+    release_exists, release_url, release_error = _fetch_github_release_info(tag_name)
+
+    errors = [err for err in (tag_error, release_error) if err]
+    tag_missing = not tag_exists and tag_error is None
+    release_missing = not release_exists and release_error is None
+    return {
+        "pypi_version": pypi_version,
+        "tag_name": tag_name,
+        "tag_url": f"https://github.com/{STREAMLIT_REPO}/tree/{tag_name}",
+        "tag_exists": tag_exists,
+        "tag_error": tag_error,
+        "release_exists": release_exists,
+        "release_url": release_url or f"{GITHUB_RELEASES_URL}/tag/{tag_name}",
+        "release_error": release_error,
+        "is_missing": tag_missing or release_missing,
+        "error": " ".join(errors) if errors else None,
+    }
+
+
 def build_release_checks_table(
     *,
+    github_release_status: dict[str, Any],
     docs_status: dict[str, str | bool | None],
     milestone_status: dict[str, str | bool | int | None],
     cdn_status: dict[str, Any],
@@ -571,39 +652,69 @@ def build_release_checks_table(
     """Build a summary table of post-release checks for the latest PyPI Streamlit version."""
     rows: list[dict[str, str]] = []
 
-    # 1. Docs release notes
-    docs_pypi = docs_status.get("pypi_version")
-    docs_version = docs_status.get("docs_version")
-    if docs_status.get("is_outdated"):
+    # 1. GitHub tag
+    gh_pypi = github_release_status.get("pypi_version")
+    tag_name = github_release_status.get("tag_name")
+    tag_url = github_release_status.get("tag_url") or GITHUB_TAGS_URL
+    if github_release_status.get("tag_exists") and isinstance(tag_name, str):
         rows.append(
             {
-                "Check": "Docs release notes",
-                "Status": ":red-badge[:material/close: Behind]",
-                "Details": (
-                    f"[Release notes]({DOCS_RELEASE_NOTES_URL}) list `{docs_version}` instead of `{docs_pypi}` "
-                    f"([process]({RELEASE_PROCESS_DOCS_SECTION_URL}))"
-                ),
+                "Check": "GitHub tag",
+                "Status": ":green-badge[:material/check: Exists]",
+                "Details": f"Tag [`{tag_name}`]({tag_url}) exists on `{STREAMLIT_REPO}`",
             }
         )
-    elif docs_status.get("error") or not isinstance(docs_pypi, str):
+    elif github_release_status.get("tag_error") or not isinstance(gh_pypi, str):
         rows.append(
             {
-                "Check": "Docs release notes",
+                "Check": "GitHub tag",
                 "Status": ":gray-badge[:material/help: Error]",
-                "Details": f"Could not verify [release notes]({DOCS_RELEASE_NOTES_URL})",
+                "Details": f"Could not verify [GitHub tags]({GITHUB_TAGS_URL})",
             }
         )
     else:
-        patch_note = " (patch release)" if docs_version and docs_version != docs_pypi else ""
         rows.append(
             {
-                "Check": "Docs release notes",
-                "Status": ":green-badge[:material/check: Up to date]",
-                "Details": f"`{docs_version}` on [release notes]({DOCS_RELEASE_NOTES_URL}){patch_note}",
+                "Check": "GitHub tag",
+                "Status": ":red-badge[:material/close: Missing]",
+                "Details": (
+                    f"Tag `{tag_name}` not found ([tags]({GITHUB_TAGS_URL}), "
+                    f"[process]({RELEASE_PROCESS_TAG_SECTION_URL}))"
+                ),
             }
         )
 
-    # 2. GitHub release milestone
+    # 2. GitHub release
+    release_url = github_release_status.get("release_url") or GITHUB_RELEASES_URL
+    if github_release_status.get("release_exists") and isinstance(tag_name, str):
+        rows.append(
+            {
+                "Check": "GitHub release",
+                "Status": ":green-badge[:material/check: Published]",
+                "Details": f"Release [`{tag_name}`]({release_url}) published on `{STREAMLIT_REPO}`",
+            }
+        )
+    elif github_release_status.get("release_error") or not isinstance(gh_pypi, str):
+        rows.append(
+            {
+                "Check": "GitHub release",
+                "Status": ":gray-badge[:material/help: Error]",
+                "Details": f"Could not verify [GitHub releases]({GITHUB_RELEASES_URL})",
+            }
+        )
+    else:
+        rows.append(
+            {
+                "Check": "GitHub release",
+                "Status": ":red-badge[:material/close: Missing]",
+                "Details": (
+                    f"Release `{tag_name}` not published ([releases]({GITHUB_RELEASES_URL}), "
+                    f"[process]({RELEASE_PROCESS_PUBLISH_SECTION_URL}))"
+                ),
+            }
+        )
+
+    # 3. GitHub release milestone
     milestone_pypi = milestone_status.get("pypi_version")
     if milestone_status.get("is_open"):
         title = milestone_status.get("milestone_title")
@@ -638,7 +749,39 @@ def build_release_checks_table(
             }
         )
 
-    # 3 & 4. Snowflake CDN (preprod and production)
+    # 4. Docs release notes
+    docs_pypi = docs_status.get("pypi_version")
+    docs_version = docs_status.get("docs_version")
+    if docs_status.get("is_outdated"):
+        rows.append(
+            {
+                "Check": "Docs release notes",
+                "Status": ":red-badge[:material/close: Behind]",
+                "Details": (
+                    f"[Release notes]({DOCS_RELEASE_NOTES_URL}) list `{docs_version}` instead of `{docs_pypi}` "
+                    f"([process]({RELEASE_PROCESS_DOCS_SECTION_URL}))"
+                ),
+            }
+        )
+    elif docs_status.get("error") or not isinstance(docs_pypi, str):
+        rows.append(
+            {
+                "Check": "Docs release notes",
+                "Status": ":gray-badge[:material/help: Error]",
+                "Details": f"Could not verify [release notes]({DOCS_RELEASE_NOTES_URL})",
+            }
+        )
+    else:
+        patch_note = " (patch release)" if docs_version and docs_version != docs_pypi else ""
+        rows.append(
+            {
+                "Check": "Docs release notes",
+                "Status": ":green-badge[:material/check: Up to date]",
+                "Details": f"`{docs_version}` on [release notes]({DOCS_RELEASE_NOTES_URL}){patch_note}",
+            }
+        )
+
+    # 5 & 6. Snowflake CDN (preprod and production)
     cdn_pypi = cdn_status.get("pypi_version")
     cdn_missing_assets = cdn_status.get("missing_assets") or []
     cdn_env_errors = cdn_status.get("environment_errors") or {}
@@ -679,7 +822,7 @@ def build_release_checks_table(
                 }
             )
 
-    # 5. Anaconda channel
+    # 7. Anaconda channel
     anaconda_pypi = anaconda_status.get("pypi_version")
     anaconda_version = anaconda_status.get("anaconda_version")
     if anaconda_status.get("is_missing"):
@@ -1638,6 +1781,7 @@ def clear_interrupt_caches() -> None:
         get_interrupt_data_snapshot,
         get_monitored_repo_open_prs,
         get_docs_release_status,
+        get_github_release_status,
         get_pypi_milestone_status,
         get_snowflake_cdn_status,
         get_anaconda_release_status,
