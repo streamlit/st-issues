@@ -18,6 +18,7 @@ from app.utils.interrupt_data import (
     GITHUB_MILESTONES_URL,
     GITHUB_RELEASES_URL,
     GITHUB_TAGS_URL,
+    ISSUE_TRIAGE_URL,
     JS_UNIT_TESTS_JOB,
     MONITORED_INTERRUPT_REPOS,
     PYPI_STREAMLIT_PROJECT_URL,
@@ -400,17 +401,18 @@ indicates whether a bug is still within its SLA or has already breached it.
 
     st.subheader(
         "Issues that need triage",
-        help="""
+        help=f"""
 Lists all issues with the `status:needs-triage` label.
 To triage an issue, you need to try to reproduce the issue.
+See the [issue triage guide]({ISSUE_TRIAGE_URL}) for the ground truth on issue labels and triage rules.
 
 **If you are able to reproduce the issue:**
 1. Add the `status:confirmed` label
 2. Remove the `status:needs-triage` label
-3. Add the correct priority label `priority:P{0,1,2,3,4}`
+3. Add the correct priority label `priority:P{{0,1,2,3,4}}`
     1. **Important:** If it's a P0 bug, you should either start working on a fix or engaging with the people who can help take immediate action on the bug
     2. If it's a P1 or P2 bug, consider prioritizing fixing the bug yourself as that is a core responsibility of the Interrupt rotation
-4. Add the corresponding feature(s) label `feature:{the_feature}` or `area:{the_area}`
+4. Add the corresponding feature(s) label `feature:{{the_feature}}` or `area:{{the_area}}`
 5. If it's a regression, add the `type:regression` label
 6. If this is a bug in an upstream library (eg: Base Web, Arrow), please add the `upstream` label
 7. Respond in a comment thanking the user for filing their issue
@@ -445,7 +447,10 @@ To triage an issue, you need to try to reproduce the issue.
 
     st.subheader(
         "Issues missing feature label",
-        help="Every issue is expected to have at least one `feature:{the_feature}` or `area:{the_area}` label.",
+        help=(
+            "Every issue is expected to have at least one `feature:{the_feature}` or `area:{the_area}` label. "
+            f"See the [issue triage guide]({ISSUE_TRIAGE_URL}#labels) for label definitions."
+        ),
     )
     missing_labels_df = action_items["missing_labels_issues"]
     if missing_labels_df.empty:
@@ -467,8 +472,9 @@ To triage an issue, you need to try to reproduce the issue.
 
     st.subheader(
         "Confirmed bugs without a priority",
-        help="""
-Every confirmed bug is expected to be labeled with a `priority:P{0,1,2,3,4}` label.
+        help=f"""
+Every confirmed bug is expected to be labeled with a `priority:P{{0,1,2,3,4}}` label.
+See [Priorities in the issue triage guide]({ISSUE_TRIAGE_URL}#priorities) for the full definitions.
 
 ### P0
 
@@ -811,7 +817,12 @@ def _render_release_checks_table_body() -> None:
         or anaconda_status["pypi_version"]
     )
     if pypi_version:
-        st.caption(f"Post-release verification for [Streamlit {pypi_version} on PyPI]({PYPI_STREAMLIT_PROJECT_URL}).")
+        st.caption(
+            f"Post-release verification for [Streamlit {pypi_version} on PyPI]({PYPI_STREAMLIT_PROJECT_URL}). "
+            f"See the [Core release and patch process]({RELEASE_PROCESS_URL})."
+        )
+    else:
+        st.caption(f"See the [Core release and patch process]({RELEASE_PROCESS_URL}).")
 
     checks_df = build_release_checks_table(
         github_release_status=github_release_status,
@@ -1255,7 +1266,10 @@ def render_community_pr_action_items(selected_since: date) -> None:
 
 # Main app
 st.title("Interrupt rotation", icon=":material/stethoscope:")
-st.caption("This dashboard provides an overview of repository health and areas that require attention.")
+st.caption(
+    "This dashboard provides an overview of repository health and areas that require attention. "
+    f"See the [issue triage guide]({ISSUE_TRIAGE_URL}) for label definitions and triage rules."
+)
 
 timeframe = st.sidebar.selectbox(
     "Select timeframe",
@@ -1274,13 +1288,6 @@ since = date.today() - timedelta(days=days)
 # Dependabot alerts, and monitored-repo PR fetches overlap instead of running one
 # after another on the main thread.
 render_ci_metrics(since)
-
-with st.expander("Helpful processes", icon=":material/menu_book:"):
-    st.markdown(f"""
-    - [Issues on Community Cloud](https://www.notion.so/snowflake-corp/Streamlit-OS-Issues-Community-Cloud-dfa2c315cafd434081166f33077c3eb2)
-    - [Evaluating Memory Leaks in Streamlit](https://www.notion.so/snowflake-corp/Evaluating-Memory-Leaks-in-Streamlit-2af7170bb41680ed8634dbd5ee414f57)
-    - [Core release and patch process]({RELEASE_PROCESS_URL})
-    """)
 
 st.header("Action required", icon=":material/checklist:")
 render_github_release_status()
