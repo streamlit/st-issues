@@ -9,6 +9,7 @@ import json
 import pathlib
 import re
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from io import BytesIO
 from typing import Any
@@ -42,9 +43,21 @@ STREAMLIT_REPO = "streamlit/streamlit"
 CONDA_FORGE_STREAMLIT_FEEDSTOCK = "conda-forge/streamlit-feedstock"
 PYPI_STREAMLIT_JSON_URL = "https://pypi.org/pypi/streamlit/json"
 PYPI_STREAMLIT_PROJECT_URL = "https://pypi.org/project/streamlit"
+ANACONDA_STREAMLIT_API_URL = "https://api.anaconda.org/package/anaconda/streamlit"
+ANACONDA_STREAMLIT_OVERVIEW_URL = "https://anaconda.org/channels/anaconda/packages/streamlit/overview"
 DOCS_RELEASE_NOTES_URL = "https://docs.streamlit.io/develop/quick-reference/release-notes"
 RELEASE_PROCESS_URL = "https://github.com/streamlit/streamlit/blob/develop/wiki/release-process.md"
+RELEASE_PROCESS_CDN_SECTION_URL = f"{RELEASE_PROCESS_URL}#5-deploy-static-assets-for-sis-streamlit-in-snowflake"
 RELEASE_PROCESS_DOCS_SECTION_URL = f"{RELEASE_PROCESS_URL}#7-update-the-documentation"
+RELEASE_PROCESS_CLOSEOUT_SECTION_URL = f"{RELEASE_PROCESS_URL}#8-verify-and-close-out"
+SNOWFLAKE_CDN_HOSTS: tuple[tuple[str, str], ...] = (
+    ("preprod", "preprod.app.snowflake.com"),
+    ("production", "app.snowflake.com"),
+)
+SNOWFLAKE_CDN_ASSET_PATHS: tuple[tuple[str, str], ...] = (
+    ("static/css/index.css", "css"),
+    ("static/js/index.js", "javascript"),
+)
 GITHUB_MILESTONES_URL = f"https://github.com/{STREAMLIT_REPO}/milestones"
 _HTTP_USER_AGENT = "st-issues-interrupt/1.0 (+https://github.com/streamlit/st-issues)"
 _DOCS_LATEST_HEADING_RE = re.compile(r"Version\s+(\d+\.\d+\.\d+)\s*\(\s*latest\s*\)", re.IGNORECASE)
@@ -372,6 +385,333 @@ def get_pypi_milestone_status() -> dict[str, str | bool | int | None]:
         "is_open": True,
         "error": None,
     }
+
+
+def _snowflake_cdn_asset_url(host: str, version: str, asset_path: str) -> str:
+    """Build the Snowflake CDN URL for a Streamlit static asset."""
+    normalized_version = version.strip().lstrip("v")
+    return f"https://{host}/static/streamlit/{normalized_version}/{asset_path}"
+
+
+def _is_expected_cdn_content_type(content_type: str, expected_kind: str) -> bool:
+    """Return whether an HTTP Content-Type header matches the expected asset kind."""
+    mime_type = content_type.split(";", maxsplit=1)[0].strip().lower()
+    if expected_kind == "css":
+        return mime_type == "text/css"
+    if expected_kind == "javascript":
+        return mime_type in {"application/javascript", "text/javascript", "application/x-javascript"}
+    return False
+
+
+def _check_snowflake_cdn_asset(url: str, expected_kind: str) -> tuple[bool, str | None, str | None]:
+    """Check whether a static asset is published on the Snowflake CDN.
+
+    Returns ``(is_missing, missing_detail, fetch_error)``:
+    - HTTP 200 with matching CSS/JS ``content-type`` -> ``(False, None, None)``
+    - HTTP 403/404, or HTTP 200 with non-matching ``content-type`` (for example
+      ``text/html``) -> ``(True, detail, None)``
+    - Network failures or unexpected HTTP status codes -> ``(False, None, error)``
+    """
+    try:
+        response = requests.head(
+            url,
+            headers={"User-Agent": _HTTP_USER_AGENT},
+            timeout=30,
+            allow_redirects=True,
+        )
+    except Exception as exc:
+        return False, None, f"Failed to check {url}: {exc}"
+
+    if response.status_code == 200:
+        content_type = response.headers.get("content-type") or ""
+        if _is_expected_cdn_content_type(content_type, expected_kind):
+            return False, None, None
+        mime_type = content_type.split(";", maxsplit=1)[0].strip() or "missing content-type"
+        return True, f"HTTP 200, {mime_type}", None
+
+    if response.status_code in {403, 404}:
+        return True, f"HTTP {response.status_code}", None
+
+    return False, None, f"Failed to check {url}: HTTP {response.status_code}"
+
+
+@st.cache_data(ttl=60 * 10, max_entries=8, show_spinner=False, refresh_mode="background")
+def get_snowflake_cdn_status() -> dict[str, Any]:
+    """Check whether the latest PyPI Streamlit version is available on preprod and production Snowflake CDNs.
+
+    Verifies both ``static/css/index.css`` and ``static/js/index.js`` on
+    ``preprod.app.snowflake.com`` and ``app.snowflake.com`` for every release
+    (including patch releases).
+    """
+    pypi_version, pypi_error = _fetch_pypi_streamlit_version()
+    if pypi_error or not pypi_version:
+        return {
+            "pypi_version": pypi_version,
+            "missing_assets": [],
+            "environment_errors": {},
+            "is_missing": False,
+            "error": pypi_error,
+        }
+
+    checks = [
+        (environment, host, asset_path, expected_kind, _snowflake_cdn_asset_url(host, pypi_version, asset_path))
+        for environment, host in SNOWFLAKE_CDN_HOSTS
+        for asset_path, expected_kind in SNOWFLAKE_CDN_ASSET_PATHS
+    ]
+
+    def _run_check(
+        item: tuple[str, str, str, str, str],
+    ) -> tuple[str, str, str, str, bool, str | None, str | None]:
+        environment, host, asset_path, expected_kind, url = item
+        is_missing, detail, fetch_error = _check_snowflake_cdn_asset(url, expected_kind)
+        return environment, host, asset_path, url, is_missing, detail, fetch_error
+
+    with ThreadPoolExecutor(max_workers=len(checks)) as executor:
+        results = list(executor.map(_run_check, checks))
+
+    missing_assets: list[dict[str, str]] = []
+    errors: list[str] = []
+    env_error_lists: dict[str, list[str]] = {}
+    for environment, host, asset_path, url, is_missing, detail, fetch_error in results:
+        if is_missing:
+            missing_assets.append(
+                {
+                    "environment": environment,
+                    "host": host,
+                    "path": asset_path,
+                    "url": url,
+                    "detail": detail or "missing",
+                }
+            )
+        if fetch_error:
+            errors.append(fetch_error)
+            env_error_lists.setdefault(environment, []).append(fetch_error)
+
+    environment_errors = {env: " ".join(env_errors) for env, env_errors in env_error_lists.items()}
+
+    return {
+        "pypi_version": pypi_version,
+        "missing_assets": missing_assets,
+        "environment_errors": environment_errors,
+        "is_missing": bool(missing_assets),
+        "error": " ".join(errors) if errors else None,
+    }
+
+
+def _parse_anaconda_streamlit_versions(payload: dict[str, Any]) -> tuple[str | None, list[str]]:
+    """Extract the latest version and all published versions from an Anaconda package payload."""
+    raw_latest = payload.get("latest_version")
+    latest_version = raw_latest.strip() if isinstance(raw_latest, str) and raw_latest.strip() else None
+    raw_versions = payload.get("versions")
+    versions: list[str] = []
+    if isinstance(raw_versions, list):
+        versions = [v.strip() for v in raw_versions if isinstance(v, str) and v.strip()]
+    if latest_version is None and versions:
+        latest_version = versions[-1]
+    return latest_version, versions
+
+
+def _fetch_anaconda_streamlit_versions() -> tuple[str | None, list[str], str | None]:
+    response, error = _http_get(ANACONDA_STREAMLIT_API_URL, accept="application/json")
+    if error or response is None:
+        return None, [], error
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        return None, [], f"Failed to parse Anaconda JSON: {exc}"
+    if not isinstance(payload, dict):
+        return None, [], "Unexpected Anaconda JSON payload."
+    latest_version, versions = _parse_anaconda_streamlit_versions(payload)
+    if latest_version is None and not versions:
+        return None, [], "Could not parse Streamlit versions from the Anaconda API."
+    return latest_version, versions, None
+
+
+@st.cache_data(ttl=60 * 10, max_entries=8, show_spinner=False, refresh_mode="background")
+def get_anaconda_release_status() -> dict[str, str | bool | None]:
+    """Check whether the latest PyPI Streamlit version is available on the Anaconda `anaconda` channel."""
+    pypi_version, pypi_error = _fetch_pypi_streamlit_version()
+    if pypi_error or not pypi_version:
+        return {
+            "pypi_version": pypi_version,
+            "anaconda_version": None,
+            "is_missing": False,
+            "error": pypi_error,
+        }
+
+    anaconda_version, versions, anaconda_error = _fetch_anaconda_streamlit_versions()
+    if anaconda_error:
+        return {
+            "pypi_version": pypi_version,
+            "anaconda_version": anaconda_version,
+            "is_missing": False,
+            "error": anaconda_error,
+        }
+
+    normalized_pypi = pypi_version.strip().lstrip("v")
+    published_versions = {version.strip().lstrip("v") for version in versions}
+    if anaconda_version:
+        published_versions.add(anaconda_version.strip().lstrip("v"))
+
+    return {
+        "pypi_version": pypi_version,
+        "anaconda_version": anaconda_version,
+        "is_missing": normalized_pypi not in published_versions,
+        "error": None,
+    }
+
+
+def build_release_checks_table(
+    *,
+    docs_status: dict[str, str | bool | None],
+    milestone_status: dict[str, str | bool | int | None],
+    cdn_status: dict[str, Any],
+    anaconda_status: dict[str, str | bool | None],
+) -> pd.DataFrame:
+    """Build a summary table of post-release checks for the latest PyPI Streamlit version."""
+    rows: list[dict[str, str]] = []
+
+    # 1. Docs release notes
+    docs_pypi = docs_status.get("pypi_version")
+    docs_version = docs_status.get("docs_version")
+    if docs_status.get("is_outdated"):
+        rows.append(
+            {
+                "Check": "Docs release notes",
+                "Status": ":red-badge[:material/close: Behind]",
+                "Details": (
+                    f"[Release notes]({DOCS_RELEASE_NOTES_URL}) list `{docs_version}` instead of `{docs_pypi}` "
+                    f"([process]({RELEASE_PROCESS_DOCS_SECTION_URL}))"
+                ),
+            }
+        )
+    elif docs_status.get("error") or not isinstance(docs_pypi, str):
+        rows.append(
+            {
+                "Check": "Docs release notes",
+                "Status": ":gray-badge[:material/help: Error]",
+                "Details": f"Could not verify [release notes]({DOCS_RELEASE_NOTES_URL})",
+            }
+        )
+    else:
+        patch_note = " (patch release)" if docs_version and docs_version != docs_pypi else ""
+        rows.append(
+            {
+                "Check": "Docs release notes",
+                "Status": ":green-badge[:material/check: Up to date]",
+                "Details": f"`{docs_version}` on [release notes]({DOCS_RELEASE_NOTES_URL}){patch_note}",
+            }
+        )
+
+    # 2. GitHub release milestone
+    milestone_pypi = milestone_status.get("pypi_version")
+    if milestone_status.get("is_open"):
+        title = milestone_status.get("milestone_title")
+        url = milestone_status.get("milestone_url") or GITHUB_MILESTONES_URL
+        open_issues = milestone_status.get("open_issue_count")
+        open_text = ""
+        if isinstance(open_issues, int):
+            word = "issue" if open_issues == 1 else "issues"
+            open_text = f" ({open_issues} open {word})"
+        rows.append(
+            {
+                "Check": "GitHub milestone",
+                "Status": ":red-badge[:material/close: Open]",
+                "Details": f"[`{title}` milestone]({url}) is still open{open_text}",
+            }
+        )
+    elif milestone_status.get("error") or not isinstance(milestone_pypi, str):
+        rows.append(
+            {
+                "Check": "GitHub milestone",
+                "Status": ":gray-badge[:material/help: Error]",
+                "Details": f"Could not verify [GitHub milestones]({GITHUB_MILESTONES_URL})",
+            }
+        )
+    else:
+        milestone_label = _pypi_milestone_title(milestone_pypi)
+        rows.append(
+            {
+                "Check": "GitHub milestone",
+                "Status": ":green-badge[:material/check: Closed]",
+                "Details": f"`{milestone_label}` milestone is closed ([milestones]({GITHUB_MILESTONES_URL}))",
+            }
+        )
+
+    # 3 & 4. Snowflake CDN (preprod and production)
+    cdn_pypi = cdn_status.get("pypi_version")
+    cdn_missing_assets = cdn_status.get("missing_assets") or []
+    cdn_env_errors = cdn_status.get("environment_errors") or {}
+    for environment, host in SNOWFLAKE_CDN_HOSTS:
+        check_label = f"Snowflake CDN ({environment})"
+        env_missing = [asset for asset in cdn_missing_assets if asset.get("environment") == environment]
+        env_error = cdn_env_errors.get(environment)
+        if env_missing:
+            missing_summary = ", ".join(
+                f"[`{asset['path'].rsplit('/', maxsplit=1)[-1]}`]({asset['url']}) ({asset['detail']})"
+                for asset in env_missing
+            )
+            rows.append(
+                {
+                    "Check": check_label,
+                    "Status": ":red-badge[:material/close: Missing]",
+                    "Details": f"Missing {missing_summary} ([process]({RELEASE_PROCESS_CDN_SECTION_URL}))",
+                }
+            )
+        elif env_error or not isinstance(cdn_pypi, str):
+            rows.append(
+                {
+                    "Check": check_label,
+                    "Status": ":gray-badge[:material/help: Error]",
+                    "Details": f"Could not check `{host}`",
+                }
+            )
+        else:
+            asset_links = " and ".join(
+                f"[`{path.rsplit('/', maxsplit=1)[-1]}`]({_snowflake_cdn_asset_url(host, cdn_pypi, path)})"
+                for path, _kind in SNOWFLAKE_CDN_ASSET_PATHS
+            )
+            rows.append(
+                {
+                    "Check": check_label,
+                    "Status": ":green-badge[:material/check: Available]",
+                    "Details": f"{asset_links} on `{host}`",
+                }
+            )
+
+    # 5. Anaconda channel
+    anaconda_pypi = anaconda_status.get("pypi_version")
+    anaconda_version = anaconda_status.get("anaconda_version")
+    if anaconda_status.get("is_missing"):
+        latest_detail = f"latest is `{anaconda_version}`" if anaconda_version else "version not listed yet"
+        rows.append(
+            {
+                "Check": "Anaconda channel",
+                "Status": ":orange-badge[:material/warning: Missing]",
+                "Details": (
+                    f"[Anaconda channel]({ANACONDA_STREAMLIT_OVERVIEW_URL}) {latest_detail} "
+                    f"([process]({RELEASE_PROCESS_CLOSEOUT_SECTION_URL}))"
+                ),
+            }
+        )
+    elif anaconda_status.get("error") or not isinstance(anaconda_pypi, str):
+        rows.append(
+            {
+                "Check": "Anaconda channel",
+                "Status": ":gray-badge[:material/help: Error]",
+                "Details": f"Could not check [Anaconda channel]({ANACONDA_STREAMLIT_OVERVIEW_URL})",
+            }
+        )
+    else:
+        rows.append(
+            {
+                "Check": "Anaconda channel",
+                "Status": ":green-badge[:material/check: Available]",
+                "Details": f"`{anaconda_pypi}` on [Anaconda channel]({ANACONDA_STREAMLIT_OVERVIEW_URL})",
+            }
+        )
+
+    return pd.DataFrame(rows, columns=["Check", "Status", "Details"])
 
 
 def _build_interrupt_action_items(
@@ -1299,6 +1639,8 @@ def clear_interrupt_caches() -> None:
         get_monitored_repo_open_prs,
         get_docs_release_status,
         get_pypi_milestone_status,
+        get_snowflake_cdn_status,
+        get_anaconda_release_status,
         build_interrupt_action_items,
         get_python_test_coverage_metrics,
         get_frontend_test_coverage_metrics,

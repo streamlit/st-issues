@@ -384,6 +384,329 @@ def test_get_pypi_milestone_status_fetch_error(monkeypatch: pytest.MonkeyPatch) 
     assert status["error"] == "Failed to fetch milestones"
 
 
+def test_snowflake_cdn_asset_url() -> None:
+    assert (
+        interrupt_data._snowflake_cdn_asset_url("app.snowflake.com", "1.69.0", "static/js/index.js")
+        == "https://app.snowflake.com/static/streamlit/1.69.0/static/js/index.js"
+    )
+    assert (
+        interrupt_data._snowflake_cdn_asset_url("preprod.app.snowflake.com", "v1.69.1", "static/css/index.css")
+        == "https://preprod.app.snowflake.com/static/streamlit/1.69.1/static/css/index.css"
+    )
+
+
+def test_is_expected_cdn_content_type() -> None:
+    assert interrupt_data._is_expected_cdn_content_type("text/css", "css") is True
+    assert interrupt_data._is_expected_cdn_content_type("text/css; charset=utf-8", "css") is True
+    assert interrupt_data._is_expected_cdn_content_type("application/javascript; charset=utf-8", "javascript") is True
+    assert interrupt_data._is_expected_cdn_content_type("text/javascript", "javascript") is True
+    assert interrupt_data._is_expected_cdn_content_type("text/html; charset=utf-8", "javascript") is False
+    assert interrupt_data._is_expected_cdn_content_type("text/html", "css") is False
+    assert interrupt_data._is_expected_cdn_content_type("application/xml", "css") is False
+    assert interrupt_data._is_expected_cdn_content_type("", "javascript") is False
+
+
+def test_check_snowflake_cdn_asset_statuses(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _FakeResponse:
+        def __init__(self, status_code: int, content_type: str = "") -> None:
+            self.status_code = status_code
+            self.headers = {"content-type": content_type} if content_type else {}
+
+    url = "https://app.snowflake.com/static/streamlit/1.69.0/static/js/index.js"
+
+    monkeypatch.setattr(
+        interrupt_data.requests,
+        "head",
+        lambda *_args, **_kwargs: _FakeResponse(200, "application/javascript; charset=utf-8"),
+    )
+    assert interrupt_data._check_snowflake_cdn_asset(url, "javascript") == (False, None, None)
+
+    monkeypatch.setattr(
+        interrupt_data.requests,
+        "head",
+        lambda *_args, **_kwargs: _FakeResponse(200, "text/html; charset=utf-8"),
+    )
+    assert interrupt_data._check_snowflake_cdn_asset(url, "javascript") == (True, "HTTP 200, text/html", None)
+
+    monkeypatch.setattr(
+        interrupt_data.requests,
+        "head",
+        lambda *_args, **_kwargs: _FakeResponse(403, "application/javascript; charset=utf-8"),
+    )
+    assert interrupt_data._check_snowflake_cdn_asset(url, "javascript") == (True, "HTTP 403", None)
+
+    monkeypatch.setattr(
+        interrupt_data.requests,
+        "head",
+        lambda *_args, **_kwargs: _FakeResponse(404, "text/html"),
+    )
+    assert interrupt_data._check_snowflake_cdn_asset(url, "javascript") == (True, "HTTP 404", None)
+
+    monkeypatch.setattr(
+        interrupt_data.requests,
+        "head",
+        lambda *_args, **_kwargs: _FakeResponse(503, "text/plain"),
+    )
+    is_missing, detail, error = interrupt_data._check_snowflake_cdn_asset(url, "javascript")
+    assert (is_missing, detail) == (False, None)
+    assert error is not None
+    assert "HTTP 503" in error
+
+    def _raise_timeout(*_args: object, **_kwargs: object) -> object:
+        msg = "timed out"
+        raise TimeoutError(msg)
+
+    monkeypatch.setattr(interrupt_data.requests, "head", _raise_timeout)
+    is_missing, detail, error = interrupt_data._check_snowflake_cdn_asset(url, "javascript")
+    assert (is_missing, detail) == (False, None)
+    assert error is not None
+    assert "timed out" in error
+
+
+def test_get_snowflake_cdn_status_all_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    checked: list[tuple[str, str]] = []
+
+    def fake_check(url: str, expected_kind: str) -> tuple[bool, str | None, str | None]:
+        checked.append((url, expected_kind))
+        return False, None, None
+
+    monkeypatch.setattr(interrupt_data, "_fetch_pypi_streamlit_version", lambda: ("1.69.0", None))
+    monkeypatch.setattr(interrupt_data, "_check_snowflake_cdn_asset", fake_check)
+    interrupt_data.get_snowflake_cdn_status.clear()
+
+    status = interrupt_data.get_snowflake_cdn_status()
+
+    assert status == {
+        "pypi_version": "1.69.0",
+        "missing_assets": [],
+        "environment_errors": {},
+        "is_missing": False,
+        "error": None,
+    }
+    assert set(checked) == {
+        ("https://preprod.app.snowflake.com/static/streamlit/1.69.0/static/css/index.css", "css"),
+        ("https://preprod.app.snowflake.com/static/streamlit/1.69.0/static/js/index.js", "javascript"),
+        ("https://app.snowflake.com/static/streamlit/1.69.0/static/css/index.css", "css"),
+        ("https://app.snowflake.com/static/streamlit/1.69.0/static/js/index.js", "javascript"),
+    }
+
+
+def test_get_snowflake_cdn_status_missing_production_assets(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_check(url: str, _expected_kind: str) -> tuple[bool, str | None, str | None]:
+        if url.startswith("https://app.snowflake.com/"):
+            return True, "HTTP 403", None
+        return False, None, None
+
+    monkeypatch.setattr(interrupt_data, "_fetch_pypi_streamlit_version", lambda: ("1.69.1", None))
+    monkeypatch.setattr(interrupt_data, "_check_snowflake_cdn_asset", fake_check)
+    interrupt_data.get_snowflake_cdn_status.clear()
+
+    status = interrupt_data.get_snowflake_cdn_status()
+
+    assert status["pypi_version"] == "1.69.1"
+    assert status["is_missing"] is True
+    assert status["error"] is None
+    assert status["missing_assets"] == [
+        {
+            "environment": "production",
+            "host": "app.snowflake.com",
+            "path": "static/css/index.css",
+            "url": "https://app.snowflake.com/static/streamlit/1.69.1/static/css/index.css",
+            "detail": "HTTP 403",
+        },
+        {
+            "environment": "production",
+            "host": "app.snowflake.com",
+            "path": "static/js/index.js",
+            "url": "https://app.snowflake.com/static/streamlit/1.69.1/static/js/index.js",
+            "detail": "HTTP 403",
+        },
+    ]
+
+
+def test_get_snowflake_cdn_status_pypi_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(interrupt_data, "_fetch_pypi_streamlit_version", lambda: (None, "PyPI unavailable"))
+    interrupt_data.get_snowflake_cdn_status.clear()
+
+    status = interrupt_data.get_snowflake_cdn_status()
+
+    assert status == {
+        "pypi_version": None,
+        "missing_assets": [],
+        "environment_errors": {},
+        "is_missing": False,
+        "error": "PyPI unavailable",
+    }
+
+
+def test_get_snowflake_cdn_status_fetch_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(interrupt_data, "_fetch_pypi_streamlit_version", lambda: ("1.69.0", None))
+    monkeypatch.setattr(
+        interrupt_data,
+        "_check_snowflake_cdn_asset",
+        lambda url, _kind: (False, None, f"Failed to check {url}: HTTP 503"),
+    )
+    interrupt_data.get_snowflake_cdn_status.clear()
+
+    status = interrupt_data.get_snowflake_cdn_status()
+
+    assert status["pypi_version"] == "1.69.0"
+    assert status["is_missing"] is False
+    assert status["missing_assets"] == []
+    assert set(status["environment_errors"]) == {"preprod", "production"}
+    assert status["error"] is not None
+    assert "HTTP 503" in status["error"]
+
+
+def test_parse_anaconda_streamlit_versions() -> None:
+    assert interrupt_data._parse_anaconda_streamlit_versions(
+        {"latest_version": "1.69.0", "versions": ["1.68.0", "1.69.0"]}
+    ) == ("1.69.0", ["1.68.0", "1.69.0"])
+    assert interrupt_data._parse_anaconda_streamlit_versions({"versions": ["1.68.0", "1.69.0"]}) == (
+        "1.69.0",
+        ["1.68.0", "1.69.0"],
+    )
+    assert interrupt_data._parse_anaconda_streamlit_versions({}) == (None, [])
+
+
+def test_get_anaconda_release_status_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(interrupt_data, "_fetch_pypi_streamlit_version", lambda: ("1.69.0", None))
+    monkeypatch.setattr(
+        interrupt_data,
+        "_fetch_anaconda_streamlit_versions",
+        lambda: ("1.69.0", ["1.68.0", "1.69.0"], None),
+    )
+    interrupt_data.get_anaconda_release_status.clear()
+
+    status = interrupt_data.get_anaconda_release_status()
+
+    assert status == {
+        "pypi_version": "1.69.0",
+        "anaconda_version": "1.69.0",
+        "is_missing": False,
+        "error": None,
+    }
+
+
+def test_get_anaconda_release_status_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(interrupt_data, "_fetch_pypi_streamlit_version", lambda: ("1.69.1", None))
+    monkeypatch.setattr(
+        interrupt_data,
+        "_fetch_anaconda_streamlit_versions",
+        lambda: ("1.69.0", ["1.68.0", "1.69.0"], None),
+    )
+    interrupt_data.get_anaconda_release_status.clear()
+
+    status = interrupt_data.get_anaconda_release_status()
+
+    assert status == {
+        "pypi_version": "1.69.1",
+        "anaconda_version": "1.69.0",
+        "is_missing": True,
+        "error": None,
+    }
+
+
+def test_get_anaconda_release_status_fetch_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(interrupt_data, "_fetch_pypi_streamlit_version", lambda: ("1.69.0", None))
+    monkeypatch.setattr(
+        interrupt_data,
+        "_fetch_anaconda_streamlit_versions",
+        lambda: (None, [], "Failed to fetch Anaconda API"),
+    )
+    interrupt_data.get_anaconda_release_status.clear()
+
+    status = interrupt_data.get_anaconda_release_status()
+
+    assert status == {
+        "pypi_version": "1.69.0",
+        "anaconda_version": None,
+        "is_missing": False,
+        "error": "Failed to fetch Anaconda API",
+    }
+
+
+def test_build_release_checks_table_all_passing() -> None:
+    table = interrupt_data.build_release_checks_table(
+        docs_status={"pypi_version": "1.69.0", "docs_version": "1.69.0", "error": None, "is_outdated": False},
+        milestone_status={
+            "pypi_version": "1.69.0",
+            "milestone_title": None,
+            "milestone_url": None,
+            "open_issue_count": None,
+            "is_open": False,
+            "error": None,
+        },
+        cdn_status={
+            "pypi_version": "1.69.0",
+            "missing_assets": [],
+            "environment_errors": {},
+            "is_missing": False,
+            "error": None,
+        },
+        anaconda_status={
+            "pypi_version": "1.69.0",
+            "anaconda_version": "1.69.0",
+            "is_missing": False,
+            "error": None,
+        },
+    )
+
+    assert list(table["Check"]) == [
+        "Docs release notes",
+        "GitHub milestone",
+        "Snowflake CDN (preprod)",
+        "Snowflake CDN (production)",
+        "Anaconda channel",
+    ]
+    assert all(":green-badge[:material/check:" in status for status in table["Status"])
+
+
+def test_build_release_checks_table_failures_and_errors() -> None:
+    table = interrupt_data.build_release_checks_table(
+        docs_status={"pypi_version": "1.70.0", "docs_version": "1.69.0", "error": None, "is_outdated": True},
+        milestone_status={
+            "pypi_version": "1.70.0",
+            "milestone_title": "1.70",
+            "milestone_url": "https://github.com/streamlit/streamlit/milestone/70",
+            "open_issue_count": 2,
+            "is_open": True,
+            "error": None,
+        },
+        cdn_status={
+            "pypi_version": "1.70.0",
+            "missing_assets": [
+                {
+                    "environment": "production",
+                    "host": "app.snowflake.com",
+                    "path": "static/js/index.js",
+                    "url": "https://app.snowflake.com/static/streamlit/1.70.0/static/js/index.js",
+                    "detail": "HTTP 403",
+                }
+            ],
+            "environment_errors": {"preprod": "Failed to check preprod: HTTP 503"},
+            "is_missing": True,
+            "error": "Failed to check preprod: HTTP 503",
+        },
+        anaconda_status={
+            "pypi_version": "1.70.0",
+            "anaconda_version": "1.69.0",
+            "is_missing": True,
+            "error": None,
+        },
+    )
+
+    by_check = table.set_index("Check").to_dict(orient="index")
+    assert by_check["Docs release notes"]["Status"] == ":red-badge[:material/close: Behind]"
+    assert by_check["GitHub milestone"]["Status"] == ":red-badge[:material/close: Open]"
+    assert "2 open issues" in by_check["GitHub milestone"]["Details"]
+    assert by_check["Snowflake CDN (preprod)"]["Status"] == ":gray-badge[:material/help: Error]"
+    assert by_check["Snowflake CDN (production)"]["Status"] == ":red-badge[:material/close: Missing]"
+    assert "HTTP 403" in by_check["Snowflake CDN (production)"]["Details"]
+    assert by_check["Anaconda channel"]["Status"] == ":orange-badge[:material/warning: Missing]"
+    assert "`1.69.0`" in by_check["Anaconda channel"]["Details"]
+
+
 def test_get_monitored_repo_open_prs(monkeypatch: pytest.MonkeyPatch) -> None:
     repo_payloads = {
         "streamlit/docs": [
@@ -1070,6 +1393,9 @@ def test_clear_interrupt_caches_clears_page_and_nested_helpers(monkeypatch: pyte
         "get_flaky_tests",
         "build_interrupt_action_items",
         "get_docs_release_status",
+        "get_pypi_milestone_status",
+        "get_snowflake_cdn_status",
+        "get_anaconda_release_status",
         "fetch_workflow_runs",
         "fetch_workflow_run_jobs",
         "fetch_workflow_run_annotations",

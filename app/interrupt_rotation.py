@@ -10,6 +10,7 @@ from app.utils.github_utils import (
     EXPECTED_FLAKY_TESTS,
 )
 from app.utils.interrupt_data import (
+    ANACONDA_STREAMLIT_OVERVIEW_URL,
     BOT_PR_INTERRUPT_REPOS,
     CONDA_FORGE_STREAMLIT_FEEDSTOCK,
     DEVELOP_COMMIT_WINDOW,
@@ -19,10 +20,14 @@ from app.utils.interrupt_data import (
     MONITORED_INTERRUPT_REPOS,
     PYPI_STREAMLIT_PROJECT_URL,
     PYTHON_UNIT_TESTS_MAX_JOB,
+    RELEASE_PROCESS_CDN_SECTION_URL,
+    RELEASE_PROCESS_CLOSEOUT_SECTION_URL,
     RELEASE_PROCESS_DOCS_SECTION_URL,
     RELEASE_PROCESS_URL,
     build_interrupt_action_items,
+    build_release_checks_table,
     clear_interrupt_caches,
+    get_anaconda_release_status,
     get_bundle_size_metrics,
     get_ci_failing_test_run_metrics,
     get_ci_test_annotations,
@@ -38,6 +43,7 @@ from app.utils.interrupt_data import (
     get_pypi_milestone_status,
     get_python_test_coverage_metrics,
     get_reported_bugs,
+    get_snowflake_cdn_status,
     get_wheel_size_metrics,
 )
 
@@ -663,6 +669,116 @@ def render_open_pypi_milestone() -> None:
 
 
 @st.fragment(parallel=True)
+def render_snowflake_cdn_status() -> None:
+    """Warn Interrupt when the latest PyPI version is missing from the Snowflake CDN."""
+    status = get_snowflake_cdn_status()
+    pypi_version = status["pypi_version"]
+    missing_assets = status["missing_assets"]
+    fetch_error = status["error"]
+    if fetch_error and not status["is_missing"]:
+        version_context = f" for **{pypi_version}**" if pypi_version else ""
+        st.warning(
+            f"Could not check Snowflake CDN static assets{version_context}. {fetch_error}",
+            icon=":material/warning:",
+        )
+        return
+    if not status["is_missing"]:
+        return
+
+    missing_envs = list(dict.fromkeys(asset["environment"] for asset in missing_assets))
+    envs_text = " and ".join(missing_envs)
+    missing_lines = "\n".join(
+        f"- **{asset['environment'].capitalize()}**: [`{asset['path']}`]({asset['url']}) ({asset['detail']})"
+        for asset in missing_assets
+    )
+    st.error(
+        f"[PyPI]({PYPI_STREAMLIT_PROJECT_URL}) has **{pypi_version}**, but its static assets are not yet "
+        f"available on the Snowflake {envs_text} CDN:\n\n"
+        f"{missing_lines}\n\n"
+        "Run the Jenkins `Streamlit/streamlit-build` job(s) so SiS loads static assets from the CDN. "
+        f"See [Deploy static assets for SiS]({RELEASE_PROCESS_CDN_SECTION_URL}).",
+        icon=":material/error:",
+        title="Snowflake CDN static assets are missing",
+    )
+    if fetch_error:
+        st.warning(
+            f"Some Snowflake CDN checks could not be completed. {fetch_error}",
+            icon=":material/warning:",
+        )
+
+
+@st.fragment(parallel=True)
+def render_anaconda_release_status() -> None:
+    """Warn Interrupt when the latest PyPI version is not yet on the Anaconda channel."""
+    status = get_anaconda_release_status()
+    pypi_version = status["pypi_version"]
+    anaconda_version = status["anaconda_version"]
+    fetch_error = status["error"]
+    if fetch_error and not status["is_missing"]:
+        version_context = f" for **{pypi_version}**" if pypi_version else ""
+        st.warning(
+            f"Could not check the Anaconda channel{version_context}. {fetch_error}",
+            icon=":material/warning:",
+        )
+        return
+    if not status["is_missing"]:
+        return
+
+    latest_text = f"still lists **{anaconda_version}** as latest" if anaconda_version else "does not list it yet"
+    st.warning(
+        f"[PyPI]({PYPI_STREAMLIT_PROJECT_URL}) has **{pypi_version}**, but the "
+        f"[Anaconda `anaconda` channel]({ANACONDA_STREAMLIT_OVERVIEW_URL}) {latest_text}. "
+        "Request publication in `#anaconda-snowflake-technical` if not already requested "
+        "(publication typically takes 1-2 days). "
+        f"See [Verify and close out]({RELEASE_PROCESS_CLOSEOUT_SECTION_URL}).",
+        icon=":material/warning:",
+        title="Anaconda channel is behind PyPI",
+    )
+
+
+@st.fragment(parallel=True)
+def _render_release_checks_table_body() -> None:
+    docs_status = get_docs_release_status()
+    milestone_status = get_pypi_milestone_status()
+    cdn_status = get_snowflake_cdn_status()
+    anaconda_status = get_anaconda_release_status()
+
+    pypi_version = (
+        docs_status["pypi_version"]
+        or milestone_status["pypi_version"]
+        or cdn_status["pypi_version"]
+        or anaconda_status["pypi_version"]
+    )
+    if pypi_version:
+        st.caption(f"Post-release verification for [Streamlit {pypi_version} on PyPI]({PYPI_STREAMLIT_PROJECT_URL}).")
+
+    checks_df = build_release_checks_table(
+        docs_status=docs_status,
+        milestone_status=milestone_status,
+        cdn_status=cdn_status,
+        anaconda_status=anaconda_status,
+    )
+    st.table(
+        checks_df,
+        border="horizontal",
+        hide_index=True,
+        alt="Post-release status checks for the latest Streamlit PyPI version",
+    )
+
+
+def render_release_checks_table() -> None:
+    st.subheader(
+        "Latest release checks",
+        help=(
+            "Verifies that the latest Streamlit release on PyPI is synced across documentation, "
+            "GitHub milestones, Snowflake preprod and production CDNs, and the Anaconda channel."
+        ),
+    )
+    with st.skeleton(height=240):
+        _render_release_checks_table_body()
+
+
+@st.fragment(parallel=True)
 def _render_flaky_tests_body(selected_since: date) -> None:
     flaky_tests_df = get_flaky_tests(
         selected_since,
@@ -1106,6 +1222,8 @@ with st.expander("Helpful processes", icon=":material/menu_book:"):
 st.header("Action required", icon=":material/checklist:")
 render_docs_release_mismatch()
 render_open_pypi_milestone()
+render_snowflake_cdn_status()
+render_anaconda_release_status()
 
 render_issue_action_items(since)
 
@@ -1116,6 +1234,8 @@ render_ci_test_annotations()
 render_dependabot_alerts()
 
 render_monitored_repo_prs()
+
+render_release_checks_table()
 
 st.header("For reference", icon=":material/visibility:")
 st.caption("Informational views only. No action is required from the person on Interrupt.")
