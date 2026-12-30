@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import json
+from io import BytesIO
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
 
 import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from app.perf.utils import perf_github_artifacts
 from app.perf.utils.perf_analysis import (
     classify_change,
     compute_playwright_commit_comparison,
@@ -22,6 +26,89 @@ from app.perf.utils.perf_analysis import (
     format_timestamp_short,
     playwright_metric_category,
 )
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_performance_run_lookup_queries_the_workflow_first(legacy: bool) -> None:
+    run = {
+        "name": "playwright-performance" if legacy else "Performance Suite",
+        "status": "completed",
+        "created_at": "2026-12-30T15:47:46Z",
+        "html_url": "https://github.com/streamlit/streamlit/actions/runs/52784408636",
+    }
+    current_response = Mock()
+    current_response.json.return_value = {"workflow_runs": [] if legacy else [run]}
+    legacy_response = Mock()
+    legacy_response.json.return_value = {"workflow_runs": [run]}
+
+    with patch.object(perf_github_artifacts.requests, "get", side_effect=[current_response, legacy_response]) as get:
+        build = perf_github_artifacts.get_build_from_github("commit-sha")
+
+    assert build is not None
+    selected = perf_github_artifacts.get_playwright_performance_artifact(build)
+    assert selected is not None
+    assert selected["details_url"] == run["html_url"]
+    assert [
+        call.args[0].removeprefix("https://api.github.com/repos/streamlit/streamlit/actions")
+        for call in get.call_args_list
+    ] == (["/workflows/performance.yml/runs", "/runs"] if legacy else ["/workflows/performance.yml/runs"])
+    assert all(call.kwargs["params"] == {"head_sha": "commit-sha"} for call in get.call_args_list)
+
+
+def test_playwright_stats_history_keeps_unsharded_and_sharded_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    runs = [
+        {
+            "id": run_id,
+            "head_sha": sha,
+            "created_at": created_at,
+            "html_url": f"https://github.com/streamlit/streamlit/actions/runs/{run_id}",
+        }
+        for run_id, sha, created_at in (
+            (52784408697, "8ba5551333", "2026-12-30T15:47:47Z"),
+            (52605957859, "1c7d69bfe0", "2026-12-29T20:21:23Z"),
+            (52600724600, "9dd0441599", "2026-12-29T19:58:26Z"),
+        )
+    ]
+    archives = {}
+    for run, total_memory_mb, shard_durations in zip(
+        runs, (24576, 22528, 8192), ([440, 400, 320], [430, 365, 266], None), strict=True
+    ):
+        stats = {
+            "schema_version": "2.0" if shard_durations else "1.2",
+            "summary": {"total_tests": 7150, "passed": 7150},
+            "duration": {"session_duration_seconds": max(shard_durations) if shard_durations else 900},
+            "memory": {"total_rss_mb": total_memory_mb, "workers_rss_mb": total_memory_mb - 512},
+        }
+        if shard_durations:
+            stats["shard_durations"] = shard_durations
+
+        buffer = BytesIO()
+        with ZipFile(buffer, "w") as archive:
+            archive.writestr("test-stats.json", json.dumps(stats))
+        archives[str(run["id"])] = buffer.getvalue()
+
+    def fetch_artifacts(run_id: int) -> list[dict[str, str]]:
+        return [{"name": "playwright_test_stats", "archive_download_url": str(run_id)}]
+
+    monkeypatch.setattr("app.utils.github_utils.fetch_workflow_runs", lambda *_args, **_kwargs: runs)
+    monkeypatch.setattr("app.utils.github_utils.fetch_artifacts", fetch_artifacts)
+    monkeypatch.setattr("app.utils.github_utils.download_artifact", archives.get)
+
+    page = Path(__file__).resolve().parents[1] / "app" / "playwright_test_stats.py"
+    app = AppTest.from_file(page).run()
+
+    assert not app.exception
+    history = app.dataframe[0].value
+    assert list(history["run_id"]) == [run["id"] for run in runs]
+    assert list(history["runner_count"]) == [3, 3, 1]
+    assert list(history["total_tests"]) == [7150, 7150, 7150]
+    series_names = {
+        series["name"] for chart in app.get("echarts_chart") for series in json.loads(chart.proto.spec)["series"]
+    }
+    assert {"Total (1 runner)", "Total (3 runners)"} <= series_names
+    memory = next(metric for metric in app.metric if metric.label == "Total Memory (3 runners)")
+    assert memory.value == "24.0 GiB"
+    assert memory.delta == "+2.0 GiB"
 
 
 @pytest.mark.parametrize(

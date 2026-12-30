@@ -19,10 +19,8 @@ from app.utils.interrupt_data import (
     GITHUB_RELEASES_URL,
     GITHUB_TAGS_URL,
     ISSUE_TRIAGE_URL,
-    JS_UNIT_TESTS_JOB,
     MONITORED_INTERRUPT_REPOS,
     PYPI_STREAMLIT_PROJECT_URL,
-    PYTHON_UNIT_TESTS_MAX_JOB,
     RELEASE_PROCESS_CDN_SECTION_URL,
     RELEASE_PROCESS_CLOSEOUT_SECTION_URL,
     RELEASE_PROCESS_DOCS_SECTION_URL,
@@ -52,6 +50,7 @@ from app.utils.interrupt_data import (
     get_snowflake_cdn_status,
     get_wheel_size_metrics,
 )
+from app.utils.playwright_stats import format_runner_count
 
 # Set page configuration
 st.set_page_config(page_title="Interrupt rotation", page_icon=":material/stethoscope:", layout="wide")
@@ -206,9 +205,9 @@ def _render_failed_ci_checks_metric() -> None:
         help=(
             "Percentage of GitHub checks on the last "
             f"{DEVELOP_COMMIT_WINDOW} commits to `develop` that failed. "
-            "This includes every CheckRun and commit status on those commits "
-            "(not only Python, frontend, or Playwright workflows). "
-            "Skipped, cancelled, neutral, and in-progress checks are ignored. "
+            "JavaScript and Playwright each count once through their aggregate check. "
+            "Other checks and commit statuses count individually. "
+            "The rate excludes skipped, cancelled, neutral, and in-progress checks. "
             "This ignores the timeframe selector. "
             f"A warning is shown when the rate is over {CI_FAILING_TEST_WARNING_PCT:.0f}%."
         ),
@@ -240,22 +239,29 @@ def _render_failed_nightly_runs_metric(selected_since: date) -> None:
 
 @st.fragment(parallel=True)
 def _render_e2e_memory_metric(selected_since: date) -> None:
-    memory_mb, memory_delta, _median_s, _median_delta = get_playwright_e2e_resource_metrics(selected_since)
-    memory_baseline = memory_mb - memory_delta
-    memory_warn = memory_baseline > 0 and memory_delta / memory_baseline > E2E_GROWTH_WARNING_RATIO
+    metrics = get_playwright_e2e_resource_metrics(selected_since)
+    memory_delta = metrics.memory_delta_mb
+    memory_baseline = metrics.memory_mb - memory_delta if memory_delta is not None else 0
+    memory_warn = (
+        memory_delta is not None and memory_baseline > 0 and (memory_delta / memory_baseline > E2E_GROWTH_WARNING_RATIO)
+    )
+    label = "E2E Total Memory"
+    if metrics.runner_count:
+        label = f"{label} ({format_runner_count(metrics.runner_count)})"
+    memory_value = f"{metrics.memory_mb / 1024:.1f} GiB" if metrics.memory_mb > 0 else "N/A"
     st.metric(
-        _metric_text("E2E Total Memory", warn=memory_warn),
-        _metric_text(f"{memory_mb / 1024:.1f} GB", warn=memory_warn),
-        f"{memory_delta / 1024:+.1f} GB",
+        _metric_text(label, warn=memory_warn),
+        _metric_text(memory_value, warn=memory_warn),
+        f"{memory_delta / 1024:+.1f} GiB" if memory_delta is not None else None,
         delta_color="inverse",
         delta_arrow="off",
         border=True,
         icon=_metric_icon(warn=memory_warn),
         help=(
-            "Total RSS memory of the latest successful [`playwright.yml`]"
+            "Total resident memory across all runners in the latest successful [`playwright.yml`]"
             "(https://github.com/streamlit/streamlit/actions/workflows/playwright.yml) "
-            "run on `develop`, compared with the oldest successful `develop` run in the "
-            "selected timeframe. A warning is shown when memory grew by more than "
+            "run on `develop`. The change uses the oldest successful run in the selected timeframe "
+            "with the same runner count. A warning appears when memory grew by more than "
             f"{E2E_GROWTH_WARNING_RATIO:.0%}."
         ),
     )
@@ -263,7 +269,8 @@ def _render_e2e_memory_metric(selected_since: date) -> None:
 
 @st.fragment(parallel=True)
 def _render_e2e_median_duration_metric(selected_since: date) -> None:
-    _memory_mb, _memory_delta, median_s, median_delta = get_playwright_e2e_resource_metrics(selected_since)
+    metrics = get_playwright_e2e_resource_metrics(selected_since)
+    median_s, median_delta = metrics.median_s, metrics.median_delta_s
     median_baseline = median_s - median_delta
     median_warn = median_baseline > 0 and median_delta / median_baseline > E2E_GROWTH_WARNING_RATIO
     st.metric(
@@ -900,9 +907,9 @@ marker as a last resort.
 @st.fragment(parallel=True)
 def render_ci_test_annotations() -> None:
     annotations_help = """
-Lists unique check-run annotations from the latest successful unit-test jobs on `develop`:
-- `python-tests.yml` → `py-unit-tests (max)` (newest Python)
-- `js-tests.yml` → `js-unit-tests`
+Lists unique check-run annotations from the latest successful test workflows on `develop`.
+- Python uses `py-unit-tests (max)`.
+- JavaScript uses `js-static-checks`, the test shards, and `js-unit-tests`.
 
 These include deprecation warnings, resource warnings, errors that did not fail the job,
 and tool notices (for example Knip). Please investigate and fix them so the next run is clean.
@@ -948,14 +955,14 @@ This ignores the timeframe selector.
                     ),
                     "Job": st.column_config.MultiselectColumn(
                         "Job",
-                        options=[PYTHON_UNIT_TESTS_MAX_JOB, JS_UNIT_TESTS_JOB],
+                        options=sorted({source["job"] for source in sources if source.get("job_url")}),
                     ),
                     "Message": st.column_config.TextColumn("Message", width="large"),
                     "Location": st.column_config.TextColumn("Location"),
                     "Count": st.column_config.NumberColumn("Count"),
                     "URL": st.column_config.LinkColumn("Job", display_text="Open"),
                 },
-                alt="Unique CI check-run annotations from the latest Python and JS unit test jobs",
+                alt="Unique annotations from the latest Python and JavaScript test workflows",
             )
 
 

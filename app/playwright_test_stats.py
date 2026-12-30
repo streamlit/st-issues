@@ -15,6 +15,7 @@ from app.utils.github_utils import (
     fetch_artifacts,
     fetch_workflow_runs,
 )
+from app.utils.playwright_stats import format_runner_count, get_runner_count
 
 BROWSER_COLORS = {"Chromium": "#4285F4", "Firefox": "#FF7139", "Webkit": "#006CFF"}
 REDS = ["#fcbba1", "#fb6a4a", "#cb181d", "#67000d"]
@@ -156,6 +157,7 @@ def extract_summary_record(run: dict[str, Any], stats: dict[str, Any]) -> dict[s
         "firefox_failed": browser.get("firefox", {}).get("failed", 0),
         "webkit_failed": browser.get("webkit", {}).get("failed", 0),
         # Workers
+        "runner_count": get_runner_count(stats),
         "worker_count": xdist.get("worker_count", 0),
         "avg_worker_runtime_s": aggregate.get("avg_runtime_seconds", 0),
         "max_worker_runtime_s": aggregate.get("max_runtime_seconds", 0),
@@ -212,7 +214,9 @@ sparkline_data = df.tail(20)
 
 mean_delta = latest["mean_duration_s"] - oldest["mean_duration_s"]
 median_delta = latest["median_duration_s"] - oldest["median_duration_s"]
-memory_delta = latest["total_memory_mb"] - oldest["total_memory_mb"]
+latest_runner_count = int(latest["runner_count"])
+comparable_memory = df.loc[df["runner_count"].eq(latest_runner_count), "total_memory_mb"]
+memory_delta = comparable_memory.iloc[-1] - comparable_memory.iloc[0]
 
 with st.grid(3):
     st.metric(
@@ -226,7 +230,7 @@ with st.grid(3):
         chart_type="line",
     )
     st.metric(
-        "Session Duration",
+        "Longest Pytest Session",
         f"{latest['session_duration_s'] / 60:.1f} min",
         delta=f"{session_delta / 60:+.1f} min",
         delta_color="inverse",
@@ -234,6 +238,7 @@ with st.grid(3):
         height="stretch",
         chart_data=sparkline_data["session_duration_s"],
         chart_type="line",
+        help="Elapsed time of the longest pytest session in the run.",
     )
     st.metric(
         "Reruns (latest)",
@@ -264,14 +269,15 @@ with st.grid(3):
         chart_type="line",
     )
     st.metric(
-        "Total Memory",
-        f"{latest['total_memory_mb'] / 1024:.1f} GB",
-        delta=f"{memory_delta / 1024:+.1f} GB",
+        f"Total Memory ({format_runner_count(latest_runner_count)})",
+        f"{latest['total_memory_mb'] / 1024:.1f} GiB",
+        delta=f"{memory_delta / 1024:+.1f} GiB" if len(comparable_memory) > 1 else None,
         delta_color="inverse",
         border=True,
         height="stretch",
-        chart_data=sparkline_data["total_memory_mb"],
+        chart_data=comparable_memory.tail(20),
         chart_type="line",
+        help="Total resident memory across all runners. The change uses the oldest run with the same runner count.",
     )
 
 # ── Total tests over time ───────────────────────────────────────────────────
@@ -309,7 +315,7 @@ st.echarts_chart(fig_browser, alt="Playwright test count per browser over time")
 
 st.subheader("Duration Trends")
 
-tab_session, tab_test_durations = st.tabs(["Session Duration", "Test Durations"])
+tab_session, tab_test_durations = st.tabs(["Longest Pytest Session", "Test Durations"])
 
 with tab_session:
     df["session_duration_min"] = df["session_duration_s"] / 60
@@ -322,12 +328,12 @@ with tab_session:
         y="session_duration_min",
         x_title="Date",
         y_title="Duration (min)",
-        series_names={"session_duration_min": "Session Duration (min)"},
+        series_names={"session_duration_min": "Longest Pytest Session (min)"},
     )
     fig_session["tooltip"]["formatter"] = (
         "<b>Date:</b> {@date}<br/><b>Commit:</b> {@commit_sha}<br/><b>Duration:</b> {@session_duration_label} min"
     )
-    st.echarts_chart(fig_session, alt="Playwright session duration per develop run")
+    st.echarts_chart(fig_session, alt="Longest Playwright pytest session per develop run")
 
 with tab_test_durations:
     fig_durations = ec.cartesian_chart(
@@ -360,19 +366,21 @@ st.echarts_chart(fig_failures, alt="Failed tests, errors, and reruns per develop
 
 st.subheader("Memory Usage Over Time")
 
-df["workers_memory_gb"] = df["workers_memory_mb"] / 1024
-df["total_memory_gb"] = df["total_memory_mb"] / 1024
+memory_series = {
+    f"{label} ({format_runner_count(runner_count)})": df[column].div(1024).where(df["runner_count"].eq(runner_count))
+    for runner_count in sorted(df["runner_count"].unique())
+    for column, label in (("workers_memory_mb", "Workers"), ("total_memory_mb", "Total"))
+}
 
 fig_memory = ec.cartesian_chart(
-    df[["created_at", "workers_memory_gb", "total_memory_gb"]],
+    df[["created_at"]].assign(**memory_series),
     x="created_at",
-    y=["workers_memory_gb", "total_memory_gb"],
+    y=list(memory_series),
     x_title="Date",
-    y_title="Memory (GB)",
-    value_format="%.2f GB",
-    series_names={"workers_memory_gb": "Workers", "total_memory_gb": "Total (incl. main process)"},
+    y_title="Memory (GiB)",
+    value_format="%.2f GiB",
 )
-st.echarts_chart(fig_memory, alt="Playwright worker and total memory usage over time")
+st.echarts_chart(fig_memory, alt="Playwright worker and total memory over time by runner count")
 
 # ── Run history table ────────────────────────────────────────────────────────
 
@@ -396,9 +404,10 @@ def render_run_history_section(runs_df: pd.DataFrame) -> None:
             "passed": st.column_config.NumberColumn("Passed"),
             "failed": st.column_config.NumberColumn("Failed"),
             "total_reruns": st.column_config.NumberColumn("Reruns"),
-            "session_duration_min": st.column_config.NumberColumn("Session (min)", format="%.1f"),
+            "session_duration_min": st.column_config.NumberColumn("Longest Pytest Session (min)", format="%.1f"),
             "mean_duration_s": st.column_config.NumberColumn("Mean Duration (s)", format="%.2f"),
-            "total_memory_mb": st.column_config.NumberColumn("Memory (MB)", format="%.0f"),
+            "runner_count": st.column_config.NumberColumn("Runners"),
+            "total_memory_mb": st.column_config.NumberColumn("Total Memory (MiB)", format="%.0f"),
             "run_url": st.column_config.LinkColumn("Workflow Run", display_text="View Run"),
             "commit_url": st.column_config.LinkColumn(
                 "Commit",
@@ -414,6 +423,7 @@ def render_run_history_section(runs_df: pd.DataFrame) -> None:
             "total_reruns",
             "session_duration_min",
             "mean_duration_s",
+            "runner_count",
             "total_memory_mb",
             "commit_url",
             "run_url",
@@ -457,7 +467,7 @@ def display_run_details(stats: dict[str, Any], run_record: pd.Series) -> None:
         st.metric("Failed", summary.get("failed", 0), border=True, height="stretch")
         st.metric("Skipped", summary.get("skipped", 0), border=True, height="stretch")
         st.metric(
-            "Session Duration",
+            "Longest Pytest Session",
             f"{duration.get('session_duration_seconds', 0) / 60:.1f} min",
             border=True,
             height="stretch",
@@ -715,8 +725,8 @@ def display_run_details(stats: dict[str, Any], run_record: pd.Series) -> None:
         env_cols[1].metric("Platform", env.get("platform", "N/A"), border=True)
         env_cols[2].metric("Pytest Version", env.get("pytest_version", "N/A"), border=True)
         env_cols[3].metric(
-            "Memory (Total)",
-            f"{memory.get('total_rss_mb', 0) / 1024:.1f} GB",
+            f"Total Memory ({format_runner_count(get_runner_count(stats))})",
+            f"{memory.get('total_rss_mb', 0) / 1024:.1f} GiB",
             border=True,
         )
 
