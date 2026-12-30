@@ -2055,7 +2055,7 @@ wheels = [
 
 [[package]]
 name = "streamlit-folium"
-version = "0.28.1"
+version = "0.29.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "branca" },
@@ -2063,9 +2063,9 @@ dependencies = [
     { name = "jinja2" },
     { name = "streamlit" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/06/8e/4fc55205329be9e308940b403f461419c02a115b4aa96d706e634cfd07b9/streamlit_folium-0.28.1.tar.gz", hash = "sha256:90d04c20012b9fe140cf45ebc23bc6e91b2371700fb6fa88a1fe2b1bd67a1ab7", size = 526748, upload-time = "2026-11-27T14:53:06.215Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/69/d0/b4ecddea46f76fa7d3d6bdfab81e1a58377139c346c166ef84839be48a4d/streamlit_folium-0.29.0.tar.gz", hash = "sha256:a8fbb452f15a5b13e31452be8147fed8f3ffb73315e71f1aa5dd79914967dc67", size = 529311, upload-time = "2026-12-23T18:41:45.548Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3d/cc/8cc43d4df915680227d82c413ebfe034e9d6e225bd1d674e7b9460982c67/streamlit_folium-0.28.1-py3-none-any.whl", hash = "sha256:9fa7e87f79965bd6ac7e5111e17b61475e4552e9dc19e441c92f874dc8d30f07", size = 528903, upload-time = "2026-11-27T14:53:04.779Z" },
+    { url = "https://files.pythonhosted.org/packages/bc/69/79af11102f0fa4905ab2b2c7ae764eb87a2ade192cf20bb29cdcd5b49093/streamlit_folium-0.29.0-py3-none-any.whl", hash = "sha256:85f52a0251b3a0f168c58f252545e7ed81e62e47f213e4d79c038f1e54f259d0", size = 531496, upload-time = "2026-12-23T18:41:44.358Z" },
 ]
 
 [[package]]
