@@ -114,8 +114,8 @@ page = st.navigation(
                 icon=":material/theater_comedy:",
                 url_path="playwright_stats",
                 help=(
-                    "Explore Playwright E2E test counts, browser mix, session duration, reruns, "
-                    "and worker memory usage across develop CI runs."
+                    "Explore Playwright test counts, browsers, the longest pytest session, reruns, "
+                    "and memory by runner count on develop."
                 ),
             ),
         ],

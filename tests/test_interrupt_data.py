@@ -1088,6 +1088,27 @@ def test_compute_ci_failed_check_metrics_uses_all_checks() -> None:
     assert (percent, failing, total) == (100.0 * 1 / 5, 1, 5)
 
 
+def test_compute_ci_failed_check_metrics_counts_each_sharded_suite_once() -> None:
+    commits = [
+        {
+            "checks": [
+                _check_run(name="js-static-checks", conclusion="failure"),
+                _check_run(name="js-test-shards (1)", conclusion="success"),
+                _check_run(name="js-unit-tests", conclusion="failure"),
+                _check_run(name="plan-playwright-shards", conclusion="success"),
+                _check_run(name="playwright-shard (3)", conclusion="failure"),
+                _check_run(name="playwright-e2e-tests", conclusion="failure"),
+                _check_run(name="playwright-e2e-tests-custom-components", conclusion="success"),
+                _check_run(name="run-javascript-tests / js-static-checks", conclusion="failure"),
+                _check_run(name="run-javascript-tests / js-unit-tests", conclusion="failure"),
+                _status_context(name="js-static-checks", state="success"),
+            ],
+        },
+    ]
+
+    assert interrupt_data._compute_ci_failed_check_metrics(commits) == (60.0, 3, 5)
+
+
 def test_get_ci_failing_test_run_metrics_uses_develop_commit_checks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1159,11 +1180,14 @@ def test_get_nightly_run_metrics_fetches_all_conclusions(monkeypatch: pytest.Mon
     assert (percent, failing, total) == (50.0, 1, 2)
 
 
-def _playwright_stats(*, memory_mb: float, median_s: float) -> dict:
-    return {
+def _playwright_stats(*, memory_mb: float, median_s: float, runner_count: int = 1) -> dict:
+    stats = {
         "memory": {"total_rss_mb": memory_mb},
         "duration": {"median_duration_seconds": median_s},
     }
+    if runner_count > 1:
+        stats["shard_durations"] = [120.0] * runner_count
+    return stats
 
 
 def test_playwright_memory_mb_and_median_s_reads_artifact_fields() -> None:
@@ -1185,10 +1209,13 @@ def test_latest_and_oldest_playwright_stats_skips_missing_artifacts(
     }
     monkeypatch.setattr(interrupt_data, "_load_playwright_test_stats", stats_by_id.get)
 
-    latest, oldest = interrupt_data._latest_and_oldest_playwright_stats([{"id": 1}, {"id": 2}, {"id": 3}, {"id": 4}])
+    latest, oldest, oldest_memory = interrupt_data._latest_and_oldest_playwright_stats(
+        [{"id": 1}, {"id": 2}, {"id": 3}, {"id": 4}]
+    )
 
     assert latest == stats_by_id[2]
     assert oldest == stats_by_id[4]
+    assert oldest_memory == stats_by_id[4]
 
 
 def test_get_playwright_e2e_resource_metrics_compares_window_ends(
@@ -1213,7 +1240,32 @@ def test_get_playwright_e2e_resource_metrics_compares_window_ends(
         400.0,
         2.5,
         0.5,
+        1,
     )
+
+
+def test_get_playwright_e2e_memory_compares_only_runs_with_same_runner_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    stats_by_id = {
+        4: _playwright_stats(memory_mb=24000, median_s=2.5, runner_count=3),
+        3: _playwright_stats(memory_mb=15000, median_s=2.4, runner_count=2),
+        2: _playwright_stats(memory_mb=23000, median_s=2.3, runner_count=3),
+        1: _playwright_stats(memory_mb=8000, median_s=2.0),
+    }
+    runs = [{"id": run_id} for run_id in stats_by_id]
+    monkeypatch.setattr(interrupt_data, "fetch_workflow_runs", lambda *_args, **_kwargs: runs)
+    monkeypatch.setattr(interrupt_data, "_load_playwright_test_stats", stats_by_id.get)
+    interrupt_data.get_playwright_e2e_resource_metrics.clear()
+
+    metrics = interrupt_data.get_playwright_e2e_resource_metrics(date(2026, 9, 1))
+
+    assert metrics == (24000.0, 1000.0, 2.5, 0.5, 3)
+
+    runs.remove({"id": 2})
+    interrupt_data.get_playwright_e2e_resource_metrics.clear()
+
+    metrics = interrupt_data.get_playwright_e2e_resource_metrics(date(2026, 9, 1))
+
+    assert metrics == (24000.0, None, 2.5, 0.5, 3)
 
 
 def test_get_playwright_e2e_resource_metrics_empty_period_falls_back(
@@ -1237,9 +1289,10 @@ def test_get_playwright_e2e_resource_metrics_empty_period_falls_back(
 
     assert interrupt_data.get_playwright_e2e_resource_metrics(date(2026, 9, 1)) == (
         1024.0,
-        0.0,
+        None,
         1.25,
         0.0,
+        1,
     )
     assert calls == [
         {"workflow": "playwright.yml", "since": date(2026, 9, 1)},
@@ -1414,6 +1467,42 @@ def test_get_ci_test_annotations_missing_job_is_reported(monkeypatch: pytest.Mon
     assert [source["job"] for source in sources] == [
         interrupt_data.PYTHON_UNIT_TESTS_MAX_JOB,
         interrupt_data.JS_UNIT_TESTS_JOB,
+    ]
+
+
+def test_get_ci_test_annotations_reads_javascript_static_checks_and_shards(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_runs(workflow_name: str, **_kwargs: object) -> list[dict]:
+        return [{"id": 2}] if workflow_name == interrupt_data.JS_TESTS_WORKFLOW else []
+
+    def fake_jobs(run_id: int) -> list[dict]:
+        assert run_id == 2
+        return [
+            {"id": 21, "name": "js-unit-tests", "html_url": "https://example.test/job/21"},
+            {"id": 22, "name": "js-static-checks", "html_url": "https://example.test/job/22"},
+            {"id": 23, "name": "js-test-shards (1)", "html_url": "https://example.test/job/23"},
+            {"id": 24, "name": "js-coverage-comment", "html_url": "https://example.test/job/24"},
+        ]
+
+    def fake_annotations(job_id: int) -> list[dict]:
+        return (
+            [_annotation(level="notice", path="frontend/file.ts", start_line=1, message="Check the report")]
+            if (job_id in {22, 23, 24})
+            else []
+        )
+
+    monkeypatch.setattr(interrupt_data, "fetch_workflow_runs", fake_runs)
+    monkeypatch.setattr(interrupt_data, "fetch_workflow_run_jobs", fake_jobs)
+    monkeypatch.setattr(interrupt_data, "fetch_workflow_run_annotations", fake_annotations)
+    interrupt_data.get_ci_test_annotations.clear()
+
+    annotations, sources = interrupt_data.get_ci_test_annotations()
+
+    assert list(annotations["Job"]) == ["js-static-checks", "js-test-shards (1)"]
+    assert [source["job"] for source in sources] == [
+        "py-unit-tests (max)",
+        "js-unit-tests",
+        "js-static-checks",
+        "js-test-shards (1)",
     ]
 
 

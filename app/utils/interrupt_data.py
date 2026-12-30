@@ -12,7 +12,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from io import BytesIO
-from typing import Any
+from typing import Any, NamedTuple
 from zipfile import ZipFile
 
 import pandas as pd
@@ -34,6 +34,7 @@ from app.utils.github_utils import (
     get_all_github_prs,
     is_community_author,
 )
+from app.utils.playwright_stats import get_runner_count
 
 # Path to the issues folder
 DEFAULT_ISSUES_FOLDER = "issues"
@@ -96,12 +97,13 @@ DEVELOP_COMMIT_WINDOW = 10
 _FAILED_CHECK_CONCLUSIONS: frozenset[str] = frozenset({"failure", "timed_out", "startup_failure"})
 _FAILED_STATUS_STATES: frozenset[str] = frozenset({"failure", "error"})
 
-# Latest successful unit-test jobs whose check-run annotations are tracked as
-# interrupt action items (deprecations, resource warnings, tool notices, ...).
+# Jobs that supply annotations for Interrupt rotation.
 PYTHON_TESTS_WORKFLOW = "python-tests.yml"
 PYTHON_UNIT_TESTS_MAX_JOB = "py-unit-tests (max)"
 JS_TESTS_WORKFLOW = "js-tests.yml"
 JS_UNIT_TESTS_JOB = "js-unit-tests"
+JS_STATIC_CHECKS_JOB = "js-static-checks"
+JS_TEST_SHARD_PREFIX = "js-test-shards ("
 NIGHTLY_WORKFLOW = "nightly.yml"
 _ANNOTATION_LEVEL_LABELS: dict[str, str] = {
     "failure": "error",
@@ -1270,6 +1272,13 @@ def _compute_ci_failed_check_metrics(
     total = 0
     for commit in commits:
         for check in commit.get("checks") or []:
+            if check.get("kind") == "check_run":
+                # GitHub prefixes jobs in reusable workflows with the caller job name.
+                name = str(check.get("name") or "").rsplit(" / ", 1)[-1]
+                if name in {JS_STATIC_CHECKS_JOB, "plan-playwright-shards"} or name.startswith(
+                    (JS_TEST_SHARD_PREFIX, "playwright-shard (")
+                ):
+                    continue
             outcome = _check_failed(check)
             if outcome is None:
                 continue
@@ -1285,13 +1294,9 @@ def _compute_ci_failed_check_metrics(
 @st.cache_data(
     ttl=60 * 60 * 6, show_spinner="Fetching failed CI checks...", refresh_mode="background"
 )  # cache for 6 hours
-def get_ci_failing_test_run_metrics(_result_version: int = 2) -> tuple[float, int, int]:
-    """Get the share of GitHub checks that failed on recent develop commits.
-
-    Looks at every CheckRun and commit status on the last `DEVELOP_COMMIT_WINDOW`
-    commits to `develop`.
-    """
-    _ = _result_version  # Cache-key bump after the return value dropped the sparkline list.
+def get_ci_failing_test_run_metrics(_result_version: int = 3) -> tuple[float, int, int]:
+    """Get the failed-check rate on develop, using aggregate checks for sharded suites."""
+    _ = _result_version  # Invalidate the result when the check count changes.
     commits = fetch_develop_commit_checks(limit=DEVELOP_COMMIT_WINDOW)
     return _compute_ci_failed_check_metrics(commits)
 
@@ -1368,44 +1373,61 @@ def _playwright_memory_mb_and_median_s(stats: dict[str, Any] | None) -> tuple[fl
 
 def _latest_and_oldest_playwright_stats(
     runs: list[dict[str, Any]],
-) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """Return stats from the newest and oldest runs that have a test-stats artifact."""
-    latest = None
-    for run in runs:
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
+    """Return the newest stats, oldest stats, and oldest stats with comparable memory."""
+    for index, run in enumerate(runs):
         stats = _load_playwright_test_stats(run["id"])
         if stats:
             latest = stats
+            older_runs = runs[index + 1 :]
             break
+    else:
+        return None, None, None
+
+    runner_count = get_runner_count(latest)
     oldest = None
-    for run in reversed(runs):
+    oldest_memory = None
+    for run in reversed(older_runs):
         stats = _load_playwright_test_stats(run["id"])
         if stats:
-            oldest = stats
-            break
-    return latest, oldest
+            if oldest is None:
+                oldest = stats
+            if get_runner_count(stats) == runner_count and _playwright_memory_mb_and_median_s(stats)[0] > 0:
+                oldest_memory = stats
+                break
+    return latest, oldest or latest, oldest_memory
+
+
+class PlaywrightResourceMetrics(NamedTuple):
+    """Resource metrics and changes for the latest successful Playwright run."""
+
+    memory_mb: float
+    memory_delta_mb: float | None
+    median_s: float
+    median_delta_s: float
+    runner_count: int
 
 
 @st.cache_data(ttl=60 * 60 * 6, show_spinner="Fetching Playwright E2E metrics...", refresh_mode="background")
-def get_playwright_e2e_resource_metrics(since_date: date) -> tuple[float, float, float, float]:
-    """Latest vs start-of-window Playwright memory and median test duration.
-
-    Uses successful ``playwright.yml`` runs on ``develop``. Returns
-    ``(memory_mb, memory_delta_mb, median_s, median_delta_s)``.
-    """
+def get_playwright_e2e_resource_metrics(since_date: date) -> PlaywrightResourceMetrics:
+    """Compare the latest Playwright run with the oldest eligible runs in the window."""
     runs_in_period = fetch_workflow_runs("playwright.yml", since=since_date)
     if not runs_in_period:
         runs_in_period = fetch_workflow_runs("playwright.yml", limit=1)
-        if not runs_in_period:
-            return 0.0, 0.0, 0.0, 0.0
 
-    latest_stats, oldest_stats = _latest_and_oldest_playwright_stats(runs_in_period)
+    latest_stats, oldest_stats, oldest_memory_stats = _latest_and_oldest_playwright_stats(runs_in_period)
+    if latest_stats is None:
+        return PlaywrightResourceMetrics(0.0, None, 0.0, 0.0, 0)
+
     latest_memory, latest_median = _playwright_memory_mb_and_median_s(latest_stats)
-    oldest_memory, oldest_median = _playwright_memory_mb_and_median_s(oldest_stats)
-    return (
+    _, oldest_median = _playwright_memory_mb_and_median_s(oldest_stats)
+    oldest_memory, _ = _playwright_memory_mb_and_median_s(oldest_memory_stats)
+    return PlaywrightResourceMetrics(
         latest_memory,
-        latest_memory - oldest_memory,
+        latest_memory - oldest_memory if latest_memory > 0 and oldest_memory > 0 else None,
         latest_median,
         latest_median - oldest_median,
+        get_runner_count(latest_stats),
     )
 
 
@@ -1613,8 +1635,10 @@ def _sort_annotation_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     )
 
 
-def _annotations_for_latest_job(workflow_name: str, job_name: str) -> tuple[list[dict[str, Any]], dict[str, str]]:
-    """Load unique annotations from the named job on the latest successful develop run."""
+def _annotations_for_latest_jobs(
+    workflow_name: str, job_name: str
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """Load annotations from the latest successful develop run and retain each job link."""
     source = {
         "workflow": workflow_name,
         "job": job_name,
@@ -1624,30 +1648,32 @@ def _annotations_for_latest_job(workflow_name: str, job_name: str) -> tuple[list
     }
     runs = fetch_workflow_runs(workflow_name, limit=1, status="success", branch="develop")
     if not runs:
-        return [], source
+        return [], [source]
 
     run = runs[0]
     source["run_url"] = str(run.get("html_url") or "")
     source["created_at"] = str(run.get("created_at") or "")
-    jobs = fetch_workflow_run_jobs(run["id"])
-    job = next((candidate for candidate in jobs if candidate.get("name") == job_name), None)
-    if job is None:
-        return [], source
-
-    source["job_url"] = str(job.get("html_url") or "")
-    annotations = fetch_workflow_run_annotations(job["id"])
-    return _unique_annotation_rows(annotations, job_name=job_name, job_url=source["job_url"]), source
+    rows: list[dict[str, Any]] = []
+    sources = []
+    for job in fetch_workflow_run_jobs(run["id"]):
+        name = str(job.get("name") or "")
+        if name == job_name or (
+            workflow_name == JS_TESTS_WORKFLOW
+            and (name == JS_STATIC_CHECKS_JOB or name.startswith(JS_TEST_SHARD_PREFIX))
+        ):
+            job_url = str(job.get("html_url") or "")
+            annotations = fetch_workflow_run_annotations(job["id"])
+            rows.extend(_unique_annotation_rows(annotations, job_name=name, job_url=job_url))
+            sources.append({**source, "job": name, "job_url": job_url})
+    return rows, sources or [source]
 
 
 @st.cache_data(ttl=60 * 60 * 6, show_spinner=False, refresh_mode="background")  # cache for 6 hours
 def get_ci_test_annotations() -> tuple[pd.DataFrame, list[dict[str, str]]]:
-    """Unique annotations from the latest successful Python (max) and JS unit-test jobs.
-
-    Uses the last successful `python-tests.yml` / `js-tests.yml` runs on `develop`.
-    """
-    python_rows, python_source = _annotations_for_latest_job(PYTHON_TESTS_WORKFLOW, PYTHON_UNIT_TESTS_MAX_JOB)
-    js_rows, js_source = _annotations_for_latest_job(JS_TESTS_WORKFLOW, JS_UNIT_TESTS_JOB)
-    sources = [python_source, js_source]
+    """Return unique job annotations from the latest successful Python and JavaScript runs."""
+    python_rows, python_sources = _annotations_for_latest_jobs(PYTHON_TESTS_WORKFLOW, PYTHON_UNIT_TESTS_MAX_JOB)
+    js_rows, js_sources = _annotations_for_latest_jobs(JS_TESTS_WORKFLOW, JS_UNIT_TESTS_JOB)
+    sources = [*python_sources, *js_sources]
     rows = _sort_annotation_rows([*python_rows, *js_rows])
     if not rows:
         return _empty_ci_test_annotations_df(), sources

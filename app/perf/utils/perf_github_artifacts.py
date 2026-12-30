@@ -6,8 +6,7 @@ from typing import Any
 
 import requests
 
-from app.utils.github_utils import download_artifact as download_artifact_bytes
-from app.utils.github_utils import get_headers, iter_json_from_zip_bytes
+from app.utils.github_utils import get_headers
 
 
 def append_to_performance_scores(
@@ -19,39 +18,6 @@ def append_to_performance_scores(
     if timestamp not in performance_scores:
         performance_scores[timestamp] = {}
     performance_scores[timestamp][app_name] = score
-
-
-def process_artifact(
-    performance_scores: dict[str, dict[str, float]],
-    artifact: dict[str, Any],
-) -> dict[str, dict[str, float]]:
-    """Process a Lighthouse artifact in-memory (no filesystem extraction)."""
-    archive_url = artifact["archive_download_url"]
-    content = download_artifact_bytes(archive_url)
-    if content is None:
-        msg = f"Failed to download artifact: {artifact.get('name')}"
-        raise RuntimeError(msg)
-
-    timestamp = artifact.get("created_at") or ""
-    for member_name, payload in iter_json_from_zip_bytes(content):
-        if not isinstance(payload, dict):
-            continue
-        try:
-            score = payload["categories"]["performance"]["score"]
-        except Exception:  # ruff:ignore[try-except-continue]
-            continue
-
-        parts = member_name.split("_-_")
-        if len(parts) >= 3:
-            app_name = parts[1]
-            device_type = parts[2]
-            key = f"{app_name}_{device_type}"
-        else:
-            key = member_name
-
-        append_to_performance_scores(performance_scores, timestamp, key, float(score))
-
-    return performance_scores
 
 
 def get_commit_hashes_for_branch_name(
@@ -92,18 +58,21 @@ def get_shortest_check_run_by_name(workflow_runs: list[dict[str, Any]], name: st
 
 
 def get_build_from_github(commit_hash: str) -> dict[str, Any] | None:
-    """Get workflow runs from GitHub for a specific commit hash.
-
-    Returns a simplified structure expected by perf pages.
-    """
+    """Get Performance Suite runs for a commit. Fall back to older workflows."""
     try:
-        url = "https://api.github.com/repos/streamlit/streamlit/actions/runs"
+        actions_url = "https://api.github.com/repos/streamlit/streamlit/actions"
         params = {"head_sha": commit_hash}
-        response = requests.get(url, headers=get_headers(), params=params, timeout=30)
+        headers = get_headers()
+        response = requests.get(
+            f"{actions_url}/workflows/performance.yml/runs", headers=headers, params=params, timeout=30
+        )
         response.raise_for_status()
-        payload = response.json()
+        workflow_runs = response.json().get("workflow_runs", [])
+        if not workflow_runs:
+            response = requests.get(f"{actions_url}/runs", headers=headers, params=params, timeout=30)
+            response.raise_for_status()
+            workflow_runs = response.json().get("workflow_runs", [])
 
-        workflow_runs = payload.get("workflow_runs", [])
         return {
             "status": "completed" if workflow_runs else "not_found",
             "workflow_runs": [
@@ -139,23 +108,6 @@ def get_playwright_performance_artifact(
         return None
 
     return performance_run
-
-
-def get_workflow_run_id(ref: str, workflow_name: str) -> int | None:
-    """Get the workflow run ID for a specific branch and workflow display name.
-
-    This intentionally matches the prior perf behavior (filtering Actions runs by
-    branch + name) while using shared auth headers from `app.utils.github_utils`.
-    """
-    url = "https://api.github.com/repos/streamlit/streamlit/actions/runs"
-    params = {"event": "pull_request", "branch": ref}
-    response = requests.get(url, headers=get_headers(), params=params, timeout=30)
-    response.raise_for_status()
-    workflow_runs = response.json().get("workflow_runs", [])
-    for run in workflow_runs:
-        if run.get("name") == workflow_name:
-            return run.get("id")
-    return None
 
 
 def extract_run_id_from_url(url: str) -> str | None:
